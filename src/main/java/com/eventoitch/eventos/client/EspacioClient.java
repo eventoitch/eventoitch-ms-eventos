@@ -1,0 +1,13 @@
+package com.eventoitch.eventos.client;
+
+import com.eventoitch.eventos.dto.EspacioDTO;
+import org.springframework.cloud.openfeign.FeignClient;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+
+@FeignClient(name = "espacios", url = "${espacios.service.url:}")
+public interface EspacioClient {
+
+    @GetMapping(value = "api/espacio/{id}")
+    EspacioDTO getEspacioById(@PathVariable("id") Long id);
+}
