@@ -8,18 +8,23 @@ import com.eventoitch.eventos.dto.*;
 import com.eventoitch.eventos.entity.EstadoEvento;
 import com.eventoitch.eventos.entity.Evento;
 import com.eventoitch.eventos.mapper.EventoMapper;
+import com.eventoitch.eventos.repository.EventoSpecs;
 import com.eventoitch.eventos.repository.IEventoRepository;
 import com.eventoitch.eventos.service.EventoService;
 import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Primary;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Primary
 @Slf4j
@@ -37,16 +42,19 @@ public class EventoServiceImpl implements EventoService {
 
     @Override
     public EventoResponseDTO save(EventoRequestDTO request) {
-        log.info("Registrando evento '{}'", request.getTitulo());
+        log.info("Registrando evento '{}' con {} programacion(es)", request.getTitulo(),
+                request.getProgramaciones().size());
         validarCategoria(request.getCategoriaId());
-        EspacioDTO espacio = getEspacioOrThrow(request.getEspacioId());
-        validarEspacioParaEvento(espacio, request);
+        request.getProgramaciones().forEach(p ->
+                validarEspacioParaEvento(getEspacioOrThrow(p.getEspacioId()), request.getCupoMaximo(),
+                        request.getEsAlAireLibre()));
 
-        Optional<Evento> existente = iEventoRepository.findByTituloIgnoreCaseAndEspacioIdAndOrganizadorId(
-                request.getTitulo(), request.getEspacioId(), request.getOrganizadorId());
+        Optional<Evento> existente = iEventoRepository.findByTituloIgnoreCaseAndOrganizadorId(
+                request.getTitulo(), request.getOrganizadorId());
         if (existente.isPresent() && existente.get().getEstatus() == 1) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Ya existe un evento '" + request.getTitulo() + "' de este organizador en ese espacio");
+                    "Ya existe un evento '" + request.getTitulo() + "' de este organizador (id "
+                            + existente.get().getIdEvento() + "). Para otra fecha o lugar usa POST api/evento/{id}/programacion");
         }
         Evento evento = existente.orElseGet(Evento::new);
         if (existente.isPresent()) {
@@ -55,27 +63,47 @@ public class EventoServiceImpl implements EventoService {
         EventoMapper.applyRequest(evento, request);
         evento = iEventoRepository.save(evento);
 
-        // Agenda valida el traslape; si falla, se deja el evento inactivo (compensacion).
-        AgendaDTO agenda;
+        // Agenda valida el traslape; si alguna falla, se liberan las ya reservadas y el evento queda inactivo (compensacion).
+        List<AgendaDTO> reservadas = new ArrayList<>();
         try {
-            agenda = agendaClient.reservar(AgendaReservaDTO.builder()
-                    .eventoId(evento.getIdEvento()).espacioId(request.getEspacioId())
-                    .fecha(request.getFecha()).horaInicio(request.getHoraInicio())
-                    .horaFin(request.getHoraFin()).build());
+            for (ProgramacionDTO p : request.getProgramaciones()) {
+                reservadas.add(reservarEnAgenda(evento, p));
+            }
         } catch (RuntimeException e) {
+            reservadas.forEach(a -> liberarSilencioso(a.getIdAgenda()));
             evento.setEstatus(0);
             iEventoRepository.save(evento);
             throw traducirErrorAgenda(e);
         }
-        return EventoMapper.mapToEventoResponseDTO(evento, agenda);
+        return EventoMapper.mapToEventoResponseDTO(evento, reservadas);
+    }
+
+    @Override
+    public EventoResponseDTO agregarProgramacion(Long idEvento, ProgramacionDTO programacion) {
+        Evento evento = getEventoOrThrow(idEvento);
+        validarModificable(evento);
+        validarEspacioParaEvento(getEspacioOrThrow(programacion.getEspacioId()), evento.getCupoMaximo(),
+                evento.getEsAlAireLibre());
+        try {
+            reservarEnAgenda(evento, programacion);
+        } catch (RuntimeException e) {
+            throw traducirErrorAgenda(e);
+        }
+        return toResponse(evento);
+    }
+
+    private AgendaDTO reservarEnAgenda(Evento evento, ProgramacionDTO p) {
+        return agendaClient.reservar(AgendaReservaDTO.builder()
+                .eventoId(evento.getIdEvento()).tituloEvento(evento.getTitulo()).espacioId(p.getEspacioId())
+                .fechaInicio(p.getFechaInicio()).fechaFin(p.getFechaFin())
+                .horaInicio(p.getHoraInicio()).horaFin(p.getHoraFin()).build());
     }
 
     // ---------------------------------------------------------------- consultas
 
     @Override
     public EventoResponseDTO getById(Long idEvento) {
-        Evento evento = getEventoOrThrow(idEvento);
-        return EventoMapper.mapToEventoResponseDTO(evento, getAgendaOrNull(idEvento));
+        return toResponse(getEventoOrThrow(idEvento));
     }
 
     @Override
@@ -93,6 +121,27 @@ public class EventoServiceImpl implements EventoService {
         return iEventoRepository.findByOrganizadorIdAndEstatus(organizadorId, 1).stream().map(this::toResponse).toList();
     }
 
+    @Override
+    public List<EventoResponseDTO> buscar(EventoFiltroDTO filtro) {
+        Set<Long> idsPorLugar = null;
+        boolean hayLugar = filtro.getLugar() != null && !filtro.getLugar().isBlank();
+        if (hayLugar || filtro.getEspacioId() != null) {
+            // El lugar vive en Agenda: se le pregunta que eventos tiene ahi.
+            try {
+                idsPorLugar = agendaClient.buscar(hayLugar ? filtro.getLugar().trim() : null, filtro.getEspacioId())
+                        .stream().map(AgendaDTO::getEventoId).collect(Collectors.toSet());
+            } catch (RuntimeException e) {
+                throw traducirErrorAgenda(e);
+            }
+            if (idsPorLugar.isEmpty()) {
+                return List.of();
+            }
+        }
+        return iEventoRepository
+                .findAll(EventoSpecs.desde(filtro.getId(), filtro.getTitulo(), idsPorLugar), Sort.by("idEvento"))
+                .stream().map(this::toResponse).toList();
+    }
+
     // ---------------------------------------------------------------- actualizacion y baja
 
     @Override
@@ -103,18 +152,29 @@ public class EventoServiceImpl implements EventoService {
             validarCategoria(request.getCategoriaId());
             evento.setCategoriaId(request.getCategoriaId());
         }
+        boolean cambioTitulo = false;
         if (request.getTitulo() != null && !request.getTitulo().isBlank()) {
+            cambioTitulo = !request.getTitulo().equals(evento.getTitulo());
             evento.setTitulo(request.getTitulo());
         }
         if (request.getDescripcion() != null) {
             evento.setDescripcion(request.getDescripcion());
         }
         if (request.getCupoMaximo() != null) {
-            EspacioDTO espacio = getEspacioOrThrow(evento.getEspacioId());
-            validarCupo(request.getCupoMaximo(), espacio);
+            // El cupo debe caber en todos los espacios donde se programo el evento.
+            getAgendasOrThrow(idEvento).stream().map(AgendaDTO::getEspacioId).distinct()
+                    .forEach(id -> validarCupo(request.getCupoMaximo(), getEspacioOrThrow(id)));
             evento.setCupoMaximo(request.getCupoMaximo());
         }
-        return toResponse(iEventoRepository.save(evento));
+        Evento guardado = iEventoRepository.save(evento);
+        if (cambioTitulo) {
+            try {
+                agendaClient.actualizarTitulo(idEvento, new TituloEventoDTO(guardado.getTitulo()));
+            } catch (RuntimeException e) {
+                log.warn("No se pudo actualizar el titulo en la agenda del evento {}: {}", idEvento, e.getMessage());
+            }
+        }
+        return toResponse(guardado);
     }
 
     @Override
@@ -123,7 +183,7 @@ public class EventoServiceImpl implements EventoService {
         evento.setEstatus(0);
         iEventoRepository.save(evento);
         try {
-            agendaClient.liberar(idEvento);
+            agendaClient.liberarPorEvento(idEvento);
         } catch (RuntimeException e) {
             log.warn("No se pudo liberar la agenda del evento {}: {}", idEvento, e.getMessage());
         }
@@ -151,7 +211,7 @@ public class EventoServiceImpl implements EventoService {
             case MANTENER -> evento.setEstado(EstadoEvento.MANTENIDO);
             case CAMBIAR_UBICACION -> cambiarUbicacion(evento, decision);
             case REPROGRAMAR -> reprogramar(evento, decision);
-            case CANCELAR -> cancelar(evento);
+            case CANCELAR -> cancelar(evento, decision);
         }
         Evento guardado = iEventoRepository.save(evento);
 
@@ -175,40 +235,78 @@ public class EventoServiceImpl implements EventoService {
         }
         EspacioDTO espacio = getEspacioOrThrow(decision.getNuevoEspacioId());
         validarCupo(evento.getCupoMaximo(), espacio);
+        List<AgendaDTO> agendas = getAgendasOrThrow(evento.getIdEvento());
+        AgendaDTO agenda = resolverAgenda(evento, agendas, decision.getAgendaId());
         try {
-            agendaClient.actualizar(evento.getIdEvento(),
+            agendaClient.actualizar(agenda.getIdAgenda(),
                     AgendaReservaDTO.builder().espacioId(decision.getNuevoEspacioId()).build());
         } catch (RuntimeException e) {
             throw traducirErrorAgenda(e);
         }
-        evento.setEspacioId(decision.getNuevoEspacioId());
-        evento.setEsAlAireLibre(Boolean.TRUE.equals(espacio.getEsAlAireLibre()));
+        // Con varias programaciones el tipo de lugar del evento ya no depende de una sola.
+        if (agendas.size() == 1) {
+            evento.setEsAlAireLibre(Boolean.TRUE.equals(espacio.getEsAlAireLibre()));
+        }
         evento.setEstado(EstadoEvento.CAMBIO_UBICACION);
     }
 
     private void reprogramar(Evento evento, DecisionRequestDTO decision) {
-        if (decision.getNuevaFecha() == null || decision.getNuevaHoraInicio() == null
+        if (decision.getNuevaFechaInicio() == null || decision.getNuevaHoraInicio() == null
                 || decision.getNuevaHoraFin() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "nuevaFecha, nuevaHoraInicio y nuevaHoraFin son obligatorias para REPROGRAMAR");
+                    "nuevaFechaInicio, nuevaHoraInicio y nuevaHoraFin son obligatorias para REPROGRAMAR");
         }
+        AgendaDTO agenda = resolverAgenda(evento, getAgendasOrThrow(evento.getIdEvento()), decision.getAgendaId());
         try {
-            agendaClient.actualizar(evento.getIdEvento(), AgendaReservaDTO.builder()
-                    .fecha(decision.getNuevaFecha()).horaInicio(decision.getNuevaHoraInicio())
-                    .horaFin(decision.getNuevaHoraFin()).build());
+            agendaClient.actualizar(agenda.getIdAgenda(), AgendaReservaDTO.builder()
+                    .fechaInicio(decision.getNuevaFechaInicio()).fechaFin(decision.getNuevaFechaFin())
+                    .horaInicio(decision.getNuevaHoraInicio()).horaFin(decision.getNuevaHoraFin()).build());
         } catch (RuntimeException e) {
             throw traducirErrorAgenda(e);
         }
         evento.setEstado(EstadoEvento.REPROGRAMADO);
     }
 
-    private void cancelar(Evento evento) {
-        evento.setEstado(EstadoEvento.CANCELADO);
-        try {
-            agendaClient.liberar(evento.getIdEvento());
-        } catch (RuntimeException e) {
-            log.warn("Evento {} cancelado pero no se pudo liberar su agenda: {}", evento.getIdEvento(), e.getMessage());
+    /** Sin agendaId se cancela el evento completo; con agendaId solo esa programacion. */
+    private void cancelar(Evento evento, DecisionRequestDTO decision) {
+        if (decision.getAgendaId() == null) {
+            evento.setEstado(EstadoEvento.CANCELADO);
+            try {
+                agendaClient.liberarPorEvento(evento.getIdEvento());
+            } catch (RuntimeException e) {
+                log.warn("Evento {} cancelado pero no se pudo liberar su agenda: {}", evento.getIdEvento(), e.getMessage());
+            }
+            return;
         }
+        List<AgendaDTO> agendas = getAgendasOrThrow(evento.getIdEvento());
+        AgendaDTO agenda = resolverAgenda(evento, agendas, decision.getAgendaId());
+        try {
+            agendaClient.liberar(agenda.getIdAgenda());
+        } catch (RuntimeException e) {
+            throw traducirErrorAgenda(e);
+        }
+        if (agendas.size() == 1) {
+            evento.setEstado(EstadoEvento.CANCELADO);
+        }
+    }
+
+    /** La programacion indicada, o la unica que tiene el evento si no se indico ninguna. */
+    private AgendaDTO resolverAgenda(Evento evento, List<AgendaDTO> agendas, Long agendaId) {
+        if (agendaId != null) {
+            return agendas.stream().filter(a -> agendaId.equals(a.getIdAgenda())).findFirst()
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "La agenda " + agendaId + " no pertenece al evento " + evento.getIdEvento()));
+        }
+        if (agendas.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    "El evento " + evento.getIdEvento() + " no tiene agenda");
+        }
+        if (agendas.size() > 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "El evento " + evento.getIdEvento() + " tiene " + agendas.size()
+                            + " programaciones: indica agendaId");
+        }
+        return agendas.get(0);
     }
 
     /** Notificar es de mejor esfuerzo: el evento ya cambio de estado y no se debe revertir. */
@@ -278,9 +376,9 @@ public class EventoServiceImpl implements EventoService {
         return espacio;
     }
 
-    private void validarEspacioParaEvento(EspacioDTO espacio, EventoRequestDTO request) {
-        validarCupo(request.getCupoMaximo(), espacio);
-        if (Boolean.TRUE.equals(request.getEsAlAireLibre()) != Boolean.TRUE.equals(espacio.getEsAlAireLibre())) {
+    private void validarEspacioParaEvento(EspacioDTO espacio, Integer cupoMaximo, Boolean esAlAireLibre) {
+        validarCupo(cupoMaximo, espacio);
+        if (Boolean.TRUE.equals(esAlAireLibre) != Boolean.TRUE.equals(espacio.getEsAlAireLibre())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "esAlAireLibre no coincide con el espacio '" + espacio.getNombre() + "'");
         }
@@ -316,16 +414,33 @@ public class EventoServiceImpl implements EventoService {
     }
 
     private EventoResponseDTO toResponse(Evento evento) {
-        return EventoMapper.mapToEventoResponseDTO(evento, getAgendaOrNull(evento.getIdEvento()));
+        return EventoMapper.mapToEventoResponseDTO(evento, getAgendasOrNull(evento.getIdEvento()));
     }
 
-    /** Degradacion controlada al leer: si Agenda falla, el evento se devuelve con agenda null. */
-    private AgendaDTO getAgendaOrNull(Long idEvento) {
+    /** Degradacion controlada al leer: si Agenda falla, el evento se devuelve con agendas null. */
+    private List<AgendaDTO> getAgendasOrNull(Long idEvento) {
         try {
             return agendaClient.getByEvento(idEvento);
         } catch (RuntimeException e) {
             log.warn("No se pudo obtener la agenda del evento {}: {}", idEvento, e.getMessage());
             return null;
+        }
+    }
+
+    /** Al escribir se falla fuerte: sin la agenda no se puede decidir ni validar. */
+    private List<AgendaDTO> getAgendasOrThrow(Long idEvento) {
+        try {
+            return agendaClient.getByEvento(idEvento);
+        } catch (RuntimeException e) {
+            throw traducirErrorAgenda(e);
+        }
+    }
+
+    private void liberarSilencioso(Long idAgenda) {
+        try {
+            agendaClient.liberar(idAgenda);
+        } catch (RuntimeException e) {
+            log.warn("No se pudo liberar la agenda {} al compensar: {}", idAgenda, e.getMessage());
         }
     }
 }

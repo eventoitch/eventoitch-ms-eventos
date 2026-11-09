@@ -6,6 +6,8 @@ import com.eventoitch.eventos.dto.EventoResponseDTO;
 import com.eventoitch.eventos.entity.EstadoEvento;
 import com.eventoitch.eventos.entity.Evento;
 
+import java.util.List;
+
 public class EventoMapper {
 
     private EventoMapper() {
@@ -22,7 +24,6 @@ public class EventoMapper {
         evento.setTitulo(dto.getTitulo());
         evento.setDescripcion(dto.getDescripcion());
         evento.setCategoriaId(dto.getCategoriaId());
-        evento.setEspacioId(dto.getEspacioId());
         evento.setOrganizadorId(dto.getOrganizadorId());
         evento.setCupoMaximo(dto.getCupoMaximo());
         evento.setEsAlAireLibre(dto.getEsAlAireLibre());
@@ -30,19 +31,18 @@ public class EventoMapper {
         evento.setEstatus(1);
     }
 
-    public static EventoResponseDTO mapToEventoResponseDTO(Evento evento, AgendaDTO agenda) {
+    public static EventoResponseDTO mapToEventoResponseDTO(Evento evento, List<AgendaDTO> agendas) {
         return EventoResponseDTO.builder()
                 .idEvento(evento.getIdEvento())
                 .titulo(evento.getTitulo())
                 .descripcion(evento.getDescripcion())
                 .categoriaId(evento.getCategoriaId())
-                .espacioId(evento.getEspacioId())
                 .organizadorId(evento.getOrganizadorId())
                 .cupoMaximo(evento.getCupoMaximo())
                 .esAlAireLibre(evento.getEsAlAireLibre())
                 .estado(evento.getEstado())
                 .estatus(evento.getEstatus())
-                .agenda(agenda)
+                .agendas(agendas)
                 .build();
     }
 }

@@ -1,9 +1,11 @@
 package com.eventoitch.eventos.controller;
 
 import com.eventoitch.eventos.dto.DecisionRequestDTO;
+import com.eventoitch.eventos.dto.EventoFiltroDTO;
 import com.eventoitch.eventos.dto.EventoRequestDTO;
 import com.eventoitch.eventos.dto.EventoResponseDTO;
 import com.eventoitch.eventos.dto.EventoUpdateDTO;
+import com.eventoitch.eventos.dto.ProgramacionDTO;
 import com.eventoitch.eventos.service.EventoService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +30,22 @@ public class EventoController {
     @GetMapping
     public ResponseEntity<List<EventoResponseDTO>> getAll() {
         return ResponseEntity.ok(eventoService.getAll());
+    }
+
+    /** Todos los parametros son opcionales y se combinan con AND. */
+    @GetMapping("buscar")
+    public ResponseEntity<List<EventoResponseDTO>> buscar(@RequestParam(required = false) Long id,
+                                                          @RequestParam(required = false) String titulo,
+                                                          @RequestParam(required = false) String lugar,
+                                                          @RequestParam(required = false) Long espacioId) {
+        return ResponseEntity.ok(eventoService.buscar(
+                EventoFiltroDTO.builder().id(id).titulo(titulo).lugar(lugar).espacioId(espacioId).build()));
+    }
+
+    @PostMapping("{idEvento}/programacion")
+    public ResponseEntity<EventoResponseDTO> agregarProgramacion(@PathVariable Long idEvento,
+                                                                 @Valid @RequestBody ProgramacionDTO programacion) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(eventoService.agregarProgramacion(idEvento, programacion));
     }
 
     @GetMapping("{idEvento}")

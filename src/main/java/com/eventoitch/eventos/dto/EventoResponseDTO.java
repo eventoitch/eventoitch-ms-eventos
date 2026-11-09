@@ -7,6 +7,8 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.util.List;
+
 @Builder
 @AllArgsConstructor
 @NoArgsConstructor
@@ -18,12 +20,11 @@ public class EventoResponseDTO {
     private String titulo;
     private String descripcion;
     private Long categoriaId;
-    private Long espacioId;
     private Long organizadorId;
     private Integer cupoMaximo;
     private Boolean esAlAireLibre;
     private EstadoEvento estado;
     private Integer estatus;
-    /** Horario tomado de Agenda; null si Agenda no responde. */
-    private AgendaDTO agenda;
+    /** Programaciones tomadas de Agenda (un evento puede tener varias); null si Agenda no responde. */
+    private List<AgendaDTO> agendas;
 }

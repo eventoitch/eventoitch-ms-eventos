@@ -18,8 +18,10 @@ import java.time.LocalTime;
 public class AgendaReservaDTO {
 
     private Long eventoId;
+    private String tituloEvento;
     private Long espacioId;
-    private LocalDate fecha;
+    private LocalDate fechaInicio;
+    private LocalDate fechaFin;
     private LocalTime horaInicio;
     private LocalTime horaFin;
 }

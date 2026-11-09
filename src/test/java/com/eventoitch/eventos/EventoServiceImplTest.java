@@ -15,15 +15,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -46,9 +50,18 @@ class EventoServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new EventoServiceImpl(repository, categoriaClient, espacioClient, agendaClient, notificacionClient);
-        request = EventoRequestDTO.builder().titulo("Torneo de futbol").categoriaId(1L).espacioId(10L)
-                .organizadorId(7L).cupoMaximo(100).esAlAireLibre(true).fecha(LocalDate.of(2026, 11, 5))
+        request = EventoRequestDTO.builder().titulo("Torneo de futbol").categoriaId(1L)
+                .organizadorId(7L).cupoMaximo(100).esAlAireLibre(true)
+                .programaciones(List.of(programacion(LocalDate.of(2026, 11, 5)))).build();
+    }
+
+    private ProgramacionDTO programacion(LocalDate fecha) {
+        return ProgramacionDTO.builder().espacioId(10L).fechaInicio(fecha)
                 .horaInicio(LocalTime.of(10, 0)).horaFin(LocalTime.of(12, 0)).build();
+    }
+
+    private AgendaDTO agenda(Long idAgenda) {
+        return AgendaDTO.builder().idAgenda(idAgenda).eventoId(1L).espacioId(10L).build();
     }
 
     private void categoriaYEspacioValidos() {
@@ -70,18 +83,112 @@ class EventoServiceImplTest {
     @Test
     void saveReservaAgendaYDejaEventoProgramado() {
         categoriaYEspacioValidos();
-        when(repository.findByTituloIgnoreCaseAndEspacioIdAndOrganizadorId(any(), any(), any())).thenReturn(Optional.empty());
+        when(repository.findByTituloIgnoreCaseAndOrganizadorId(any(), any())).thenReturn(Optional.empty());
         when(repository.save(any(Evento.class))).thenAnswer(i -> {
             Evento e = i.getArgument(0);
             e.setIdEvento(1L);
             return e;
         });
-        when(agendaClient.reservar(any())).thenReturn(AgendaDTO.builder().eventoId(1L).espacioId(10L).build());
+        when(agendaClient.reservar(any())).thenReturn(agenda(5L));
 
         var response = service.save(request);
 
         assertEquals(EstadoEvento.PROGRAMADO, response.getEstado());
-        assertNotNull(response.getAgenda());
+        assertEquals(1, response.getAgendas().size());
+    }
+
+    @Test
+    void saveConVariasProgramacionesReservaUnaAgendaPorCada() {
+        request.setProgramaciones(List.of(programacion(LocalDate.of(2026, 11, 5)), programacion(LocalDate.of(2027, 3, 10))));
+        categoriaYEspacioValidos();
+        when(repository.findByTituloIgnoreCaseAndOrganizadorId(any(), any())).thenReturn(Optional.empty());
+        when(repository.save(any(Evento.class))).thenAnswer(i -> {
+            Evento e = i.getArgument(0);
+            e.setIdEvento(1L);
+            return e;
+        });
+        when(agendaClient.reservar(any())).thenReturn(agenda(5L), agenda(6L));
+
+        var response = service.save(request);
+
+        assertEquals(2, response.getAgendas().size());
+        verify(agendaClient, times(2)).reservar(any());
+    }
+
+    @Test
+    void saveSiFallaLaSegundaProgramacionLiberaLaPrimeraYDeshaceElEvento() {
+        request.setProgramaciones(List.of(programacion(LocalDate.of(2026, 11, 5)), programacion(LocalDate.of(2027, 3, 10))));
+        categoriaYEspacioValidos();
+        when(repository.findByTituloIgnoreCaseAndOrganizadorId(any(), any())).thenReturn(Optional.empty());
+        when(repository.save(any(Evento.class))).thenAnswer(i -> {
+            Evento e = i.getArgument(0);
+            e.setIdEvento(1L);
+            return e;
+        });
+        FeignException conflicto = mock(FeignException.class);
+        when(conflicto.status()).thenReturn(409);
+        when(conflicto.contentUTF8()).thenReturn("{\"message\":\"Espacio ocupado\"}");
+        when(agendaClient.reservar(any())).thenReturn(agenda(5L)).thenThrow(conflicto);
+
+        var ex = assertThrows(ResponseStatusException.class, () -> service.save(request));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(agendaClient).liberar(5L);
+    }
+
+    @Test
+    void agregarProgramacionReservaOtraAgendaParaElMismoEvento() {
+        when(repository.findById(1L)).thenReturn(Optional.of(eventoGuardado(EstadoEvento.PROGRAMADO)));
+        when(espacioClient.getEspacioById(10L)).thenReturn(new EspacioDTO(10L, "Cancha", 200, true, "DISPONIBLE", 1));
+        when(agendaClient.reservar(any())).thenReturn(agenda(6L));
+        when(agendaClient.getByEvento(1L)).thenReturn(List.of(agenda(5L), agenda(6L)));
+
+        var response = service.agregarProgramacion(1L, programacion(LocalDate.of(2027, 3, 10)));
+
+        assertEquals(2, response.getAgendas().size());
+        verify(agendaClient).reservar(argThat(r -> r.getEventoId() == 1L && "Torneo de futbol".equals(r.getTituloEvento())));
+    }
+
+    @Test
+    void buscarPorLugarSoloDevuelveEventosUbicadosAhi() {
+        when(agendaClient.buscar("cancha", null)).thenReturn(List.of(agenda(5L)));
+        when(repository.findAll(any(Specification.class), any(Sort.class)))
+                .thenReturn(List.of(eventoGuardado(EstadoEvento.PROGRAMADO)));
+        when(agendaClient.getByEvento(1L)).thenReturn(List.of(agenda(5L)));
+
+        var resultado = service.buscar(EventoFiltroDTO.builder().lugar("cancha").build());
+
+        assertEquals(1, resultado.size());
+    }
+
+    @Test
+    void buscarPorLugarSinCoincidenciasNoConsultaEventos() {
+        when(agendaClient.buscar("nada", null)).thenReturn(List.of());
+
+        var resultado = service.buscar(EventoFiltroDTO.builder().lugar("nada").build());
+
+        assertTrue(resultado.isEmpty());
+        verify(repository, never()).findAll(any(Specification.class), any(Sort.class));
+    }
+
+    @Test
+    void buscarPorLugarConAgendaCaidaResponde503() {
+        when(agendaClient.buscar(any(), any())).thenThrow(new RuntimeException("sin conexion"));
+
+        var ex = assertThrows(ResponseStatusException.class,
+                () -> service.buscar(EventoFiltroDTO.builder().lugar("cancha").build()));
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, ex.getStatusCode());
+    }
+
+    @Test
+    void cambiarElTituloActualizaLaCopiaEnAgenda() {
+        when(repository.findById(1L)).thenReturn(Optional.of(eventoGuardado(EstadoEvento.PROGRAMADO)));
+        when(repository.save(any(Evento.class))).thenAnswer(i -> i.getArgument(0));
+
+        service.update(1L, EventoUpdateDTO.builder().titulo("Torneo relampago").build());
+
+        verify(agendaClient).actualizarTitulo(eq(1L), argThat(t -> "Torneo relampago".equals(t.getTitulo())));
     }
 
     @Test
@@ -98,7 +205,7 @@ class EventoServiceImplTest {
     @Test
     void saveConTraslapeEnAgendaDejaEventoInactivoYResponde409() {
         categoriaYEspacioValidos();
-        when(repository.findByTituloIgnoreCaseAndEspacioIdAndOrganizadorId(any(), any(), any())).thenReturn(Optional.empty());
+        when(repository.findByTituloIgnoreCaseAndOrganizadorId(any(), any())).thenReturn(Optional.empty());
         when(repository.save(any(Evento.class))).thenAnswer(i -> {
             Evento e = i.getArgument(0);
             e.setIdEvento(1L);
@@ -118,7 +225,7 @@ class EventoServiceImplTest {
     @Test
     void saveDeEventoActivoDuplicadoResponde409() {
         categoriaYEspacioValidos();
-        when(repository.findByTituloIgnoreCaseAndEspacioIdAndOrganizadorId(any(), any(), any()))
+        when(repository.findByTituloIgnoreCaseAndOrganizadorId(any(), any()))
                 .thenReturn(Optional.of(eventoGuardado(EstadoEvento.PROGRAMADO)));
 
         var ex = assertThrows(ResponseStatusException.class, () -> service.save(request));
@@ -130,14 +237,77 @@ class EventoServiceImplTest {
     void cancelarLiberaAgendaYNotificaInscritos() {
         when(repository.findById(1L)).thenReturn(Optional.of(eventoGuardado(EstadoEvento.EN_RIESGO)));
         when(repository.save(any(Evento.class))).thenAnswer(i -> i.getArgument(0));
-        when(agendaClient.getByEvento(1L)).thenReturn(null);
 
         var response = service.decidir(1L, DecisionRequestDTO.builder()
                 .accion(AccionOrganizador.CANCELAR).motivo("Lluvia").build());
 
         assertEquals(EstadoEvento.CANCELADO, response.getEstado());
-        verify(agendaClient).liberar(1L);
+        verify(agendaClient).liberarPorEvento(1L);
         verify(notificacionClient).notificarInscritos(any());
+    }
+
+    @Test
+    void cancelarUnaProgramacionDejaVivoElEventoSiHayMas() {
+        when(repository.findById(1L)).thenReturn(Optional.of(eventoGuardado(EstadoEvento.EN_RIESGO)));
+        when(repository.save(any(Evento.class))).thenAnswer(i -> i.getArgument(0));
+        when(agendaClient.getByEvento(1L)).thenReturn(List.of(agenda(5L), agenda(6L)));
+
+        var response = service.decidir(1L, DecisionRequestDTO.builder()
+                .accion(AccionOrganizador.CANCELAR).agendaId(5L).build());
+
+        assertEquals(EstadoEvento.EN_RIESGO, response.getEstado());
+        verify(agendaClient).liberar(5L);
+        verify(agendaClient, never()).liberarPorEvento(any());
+    }
+
+    @Test
+    void cancelarLaUnicaProgramacionCancelaElEvento() {
+        when(repository.findById(1L)).thenReturn(Optional.of(eventoGuardado(EstadoEvento.EN_RIESGO)));
+        when(repository.save(any(Evento.class))).thenAnswer(i -> i.getArgument(0));
+        when(agendaClient.getByEvento(1L)).thenReturn(List.of(agenda(5L)));
+
+        var response = service.decidir(1L, DecisionRequestDTO.builder()
+                .accion(AccionOrganizador.CANCELAR).agendaId(5L).build());
+
+        assertEquals(EstadoEvento.CANCELADO, response.getEstado());
+    }
+
+    @Test
+    void reprogramarConVariasProgramacionesSinAgendaIdResponde400() {
+        when(repository.findById(1L)).thenReturn(Optional.of(eventoGuardado(EstadoEvento.EN_RIESGO)));
+        when(agendaClient.getByEvento(1L)).thenReturn(List.of(agenda(5L), agenda(6L)));
+
+        var ex = assertThrows(ResponseStatusException.class, () -> service.decidir(1L, DecisionRequestDTO.builder()
+                .accion(AccionOrganizador.REPROGRAMAR).nuevaFechaInicio(LocalDate.of(2026, 12, 1))
+                .nuevaHoraInicio(LocalTime.of(9, 0)).nuevaHoraFin(LocalTime.of(11, 0)).build()));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(agendaClient, never()).actualizar(any(), any());
+    }
+
+    @Test
+    void reprogramarUnaProgramacionLaActualizaPorSuId() {
+        when(repository.findById(1L)).thenReturn(Optional.of(eventoGuardado(EstadoEvento.EN_RIESGO)));
+        when(repository.save(any(Evento.class))).thenAnswer(i -> i.getArgument(0));
+        when(agendaClient.getByEvento(1L)).thenReturn(List.of(agenda(5L), agenda(6L)));
+
+        var response = service.decidir(1L, DecisionRequestDTO.builder().accion(AccionOrganizador.REPROGRAMAR)
+                .agendaId(6L).nuevaFechaInicio(LocalDate.of(2026, 12, 1))
+                .nuevaHoraInicio(LocalTime.of(9, 0)).nuevaHoraFin(LocalTime.of(11, 0)).build());
+
+        assertEquals(EstadoEvento.REPROGRAMADO, response.getEstado());
+        verify(agendaClient).actualizar(eq(6L), any());
+    }
+
+    @Test
+    void agendaDeOtroEventoResponde404() {
+        when(repository.findById(1L)).thenReturn(Optional.of(eventoGuardado(EstadoEvento.EN_RIESGO)));
+        when(agendaClient.getByEvento(1L)).thenReturn(List.of(agenda(5L)));
+
+        var ex = assertThrows(ResponseStatusException.class, () -> service.decidir(1L, DecisionRequestDTO.builder()
+                .accion(AccionOrganizador.CANCELAR).agendaId(99L).build()));
+
+        assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
     }
 
     @Test

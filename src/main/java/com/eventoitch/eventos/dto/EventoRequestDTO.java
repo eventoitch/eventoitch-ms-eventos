@@ -1,7 +1,9 @@
 package com.eventoitch.eventos.dto;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -9,8 +11,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-import java.time.LocalDate;
-import java.time.LocalTime;
+import java.util.List;
 
 @Builder
 @AllArgsConstructor
@@ -27,9 +28,6 @@ public class EventoRequestDTO {
     @NotNull(message = "categoriaId es obligatorio")
     private Long categoriaId;
 
-    @NotNull(message = "espacioId es obligatorio")
-    private Long espacioId;
-
     @NotNull(message = "organizadorId es obligatorio")
     private Long organizadorId;
 
@@ -40,13 +38,8 @@ public class EventoRequestDTO {
     @NotNull(message = "esAlAireLibre es obligatorio")
     private Boolean esAlAireLibre;
 
-    // Datos de programacion: no se guardan en Eventos, se envian a Agenda.
-    @NotNull(message = "fecha es obligatoria")
-    private LocalDate fecha;
-
-    @NotNull(message = "horaInicio es obligatoria")
-    private LocalTime horaInicio;
-
-    @NotNull(message = "horaFin es obligatoria")
-    private LocalTime horaFin;
+    /** Fechas y lugares donde se realiza. No se guardan en Eventos: se envian a Agenda. */
+    @NotEmpty(message = "programaciones debe tener al menos una")
+    @Valid
+    private List<ProgramacionDTO> programaciones;
 }

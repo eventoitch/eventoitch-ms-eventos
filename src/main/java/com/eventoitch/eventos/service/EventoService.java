@@ -1,9 +1,11 @@
 package com.eventoitch.eventos.service;
 
 import com.eventoitch.eventos.dto.DecisionRequestDTO;
+import com.eventoitch.eventos.dto.EventoFiltroDTO;
 import com.eventoitch.eventos.dto.EventoRequestDTO;
 import com.eventoitch.eventos.dto.EventoResponseDTO;
 import com.eventoitch.eventos.dto.EventoUpdateDTO;
+import com.eventoitch.eventos.dto.ProgramacionDTO;
 
 import java.util.List;
 
@@ -18,6 +20,12 @@ public interface EventoService {
     List<EventoResponseDTO> getByCategoria(Long categoriaId);
 
     List<EventoResponseDTO> getByOrganizador(Long organizadorId);
+
+    /** Busca por nombre, id o lugar (nombre o id del espacio). Los filtros informados se combinan con AND. */
+    List<EventoResponseDTO> buscar(EventoFiltroDTO filtro);
+
+    /** Agrega otra fecha/lugar a un evento existente (otra parte del ciclo u otro ciclo escolar). */
+    EventoResponseDTO agregarProgramacion(Long idEvento, ProgramacionDTO programacion);
 
     EventoResponseDTO update(Long idEvento, EventoUpdateDTO request);
 

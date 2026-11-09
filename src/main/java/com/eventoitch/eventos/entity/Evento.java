@@ -28,10 +28,6 @@ public class Evento {
     @Column(name = "categoriaId", nullable = false)
     private Long categoriaId;
 
-    /** Referencia debil al microservicio Espacios. */
-    @Column(name = "espacioId", nullable = false)
-    private Long espacioId;
-
     /** Referencia debil al microservicio Usuarios. */
     @Column(name = "organizadorId", nullable = false)
     private Long organizadorId;
@@ -39,6 +35,7 @@ public class Evento {
     @Column(name = "cupoMaximo", nullable = false)
     private Integer cupoMaximo;
 
+    /** Un evento puede repetirse en varios espacios y fechas: eso vive en Agenda, no aqui. */
     @Column(name = "esAlAireLibre", nullable = false)
     private Boolean esAlAireLibre;
 
