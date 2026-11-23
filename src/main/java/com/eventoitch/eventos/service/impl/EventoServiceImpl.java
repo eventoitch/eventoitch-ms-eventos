@@ -1,13 +1,13 @@
 package com.eventoitch.eventos.service.impl;
 
 import com.eventoitch.eventos.client.AgendaClient;
-import com.eventoitch.eventos.client.CategoriaClient;
 import com.eventoitch.eventos.client.EspacioClient;
 import com.eventoitch.eventos.client.NotificacionClient;
 import com.eventoitch.eventos.dto.*;
 import com.eventoitch.eventos.entity.EstadoEvento;
 import com.eventoitch.eventos.entity.Evento;
 import com.eventoitch.eventos.mapper.EventoMapper;
+import com.eventoitch.eventos.repository.CategoriaDbRepository;
 import com.eventoitch.eventos.repository.EventoSpecs;
 import com.eventoitch.eventos.repository.IEventoRepository;
 import com.eventoitch.eventos.service.EventoService;
@@ -15,11 +15,13 @@ import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Primary;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -33,7 +35,7 @@ import java.util.stream.Collectors;
 public class EventoServiceImpl implements EventoService {
 
     private final IEventoRepository iEventoRepository;
-    private final CategoriaClient categoriaClient;
+    private final CategoriaDbRepository categoriaDbRepository;
     private final EspacioClient espacioClient;
     private final AgendaClient agendaClient;
     private final NotificacionClient notificacionClient;
@@ -44,6 +46,7 @@ public class EventoServiceImpl implements EventoService {
     public EventoResponseDTO save(EventoRequestDTO request) {
         log.info("Registrando evento '{}' con {} programacion(es)", request.getTitulo(),
                 request.getProgramaciones().size());
+        validarProgramaciones(request.getProgramaciones());
         validarCategoria(request.getCategoriaId());
         request.getProgramaciones().forEach(p ->
                 validarEspacioParaEvento(getEspacioOrThrow(p.getEspacioId()), request.getCupoMaximo(),
@@ -345,15 +348,35 @@ public class EventoServiceImpl implements EventoService {
         }
     }
 
+    /** Reglas de fechas y horas de cada programacion: no fechas pasadas, fin despues de inicio. */
+    private void validarProgramaciones(List<ProgramacionDTO> programaciones) {
+        LocalDate hoy = LocalDate.now();
+        for (ProgramacionDTO p : programaciones) {
+            if (p.getFechaInicio().isBefore(hoy)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "La fecha de inicio no puede ser pasada: " + p.getFechaInicio());
+            }
+            LocalDate fin = p.getFechaFin() != null ? p.getFechaFin() : p.getFechaInicio();
+            if (fin.isBefore(p.getFechaInicio())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "fechaFin (" + fin + ") no puede ser antes de fechaInicio (" + p.getFechaInicio() + ")");
+            }
+            if (!p.getHoraFin().isAfter(p.getHoraInicio())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "horaFin (" + p.getHoraFin() + ") debe ser despues de horaInicio (" + p.getHoraInicio() + ")");
+            }
+        }
+    }
+
     private void validarCategoria(Long categoriaId) {
         CategoriaDTO categoria;
         try {
-            categoria = categoriaClient.getCategoriaById(categoriaId);
-        } catch (FeignException.NotFound e) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Categoria no encontrada: " + categoriaId);
-        } catch (FeignException e) {
-            log.error("Error consultando Categorias: {}", e.getMessage());
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "El servicio de Categorias no responde");
+            categoria = categoriaDbRepository.findById(categoriaId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "Categoria no encontrada: " + categoriaId));
+        } catch (DataAccessException e) {
+            log.error("Error consultando la BD de Categorias: {}", e.getMessage());
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "La BD de Categorias no responde");
         }
         if (categoria.getEstatus() != null && categoria.getEstatus() == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Categoria inactiva: " + categoriaId);

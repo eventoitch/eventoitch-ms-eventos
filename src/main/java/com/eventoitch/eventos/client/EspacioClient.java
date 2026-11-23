@@ -8,6 +8,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 @FeignClient(name = "espacios", url = "${espacios.service.url:}")
 public interface EspacioClient {
 
-    @GetMapping(value = "api/espacio/{id}")
+    @GetMapping(value = "api/espacios/{id}")
     EspacioDTO getEspacioById(@PathVariable("id") Long id);
 }
