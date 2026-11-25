@@ -3,6 +3,7 @@ package com.eventoitch.eventos.dto;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
@@ -21,8 +22,10 @@ import java.util.List;
 public class EventoRequestDTO {
 
     @NotBlank(message = "titulo es obligatorio")
+    @Size(max = 255, message = "titulo no puede pasar de 255 caracteres")
     private String titulo;
 
+    @Size(max = 1000, message = "descripcion no puede pasar de 1000 caracteres")
     private String descripcion;
 
     @NotNull(message = "categoriaId es obligatorio")

@@ -1,12 +1,13 @@
 package com.eventoitch.eventos;
 
 import com.eventoitch.eventos.client.AgendaClient;
-import com.eventoitch.eventos.client.CategoriaClient;
+
 import com.eventoitch.eventos.client.EspacioClient;
 import com.eventoitch.eventos.client.NotificacionClient;
 import com.eventoitch.eventos.dto.*;
 import com.eventoitch.eventos.entity.EstadoEvento;
 import com.eventoitch.eventos.entity.Evento;
+import com.eventoitch.eventos.client.CategoriaClient;
 import com.eventoitch.eventos.repository.IEventoRepository;
 import com.eventoitch.eventos.service.impl.EventoServiceImpl;
 import feign.FeignException;
@@ -52,7 +53,7 @@ class EventoServiceImplTest {
         service = new EventoServiceImpl(repository, categoriaClient, espacioClient, agendaClient, notificacionClient);
         request = EventoRequestDTO.builder().titulo("Torneo de futbol").categoriaId(1L)
                 .organizadorId(7L).cupoMaximo(100).esAlAireLibre(true)
-                .programaciones(List.of(programacion(LocalDate.of(2026, 11, 5)))).build();
+                .programaciones(List.of(programacion(LocalDate.now().plusDays(10)))).build();
     }
 
     private ProgramacionDTO programacion(LocalDate fecha) {
@@ -99,7 +100,7 @@ class EventoServiceImplTest {
 
     @Test
     void saveConVariasProgramacionesReservaUnaAgendaPorCada() {
-        request.setProgramaciones(List.of(programacion(LocalDate.of(2026, 11, 5)), programacion(LocalDate.of(2027, 3, 10))));
+        request.setProgramaciones(List.of(programacion(LocalDate.now().plusDays(10)), programacion(LocalDate.now().plusMonths(6))));
         categoriaYEspacioValidos();
         when(repository.findByTituloIgnoreCaseAndOrganizadorId(any(), any())).thenReturn(Optional.empty());
         when(repository.save(any(Evento.class))).thenAnswer(i -> {
@@ -117,7 +118,7 @@ class EventoServiceImplTest {
 
     @Test
     void saveSiFallaLaSegundaProgramacionLiberaLaPrimeraYDeshaceElEvento() {
-        request.setProgramaciones(List.of(programacion(LocalDate.of(2026, 11, 5)), programacion(LocalDate.of(2027, 3, 10))));
+        request.setProgramaciones(List.of(programacion(LocalDate.now().plusDays(10)), programacion(LocalDate.now().plusMonths(6))));
         categoriaYEspacioValidos();
         when(repository.findByTituloIgnoreCaseAndOrganizadorId(any(), any())).thenReturn(Optional.empty());
         when(repository.save(any(Evento.class))).thenAnswer(i -> {
@@ -143,7 +144,7 @@ class EventoServiceImplTest {
         when(agendaClient.reservar(any())).thenReturn(agenda(6L));
         when(agendaClient.getByEvento(1L)).thenReturn(List.of(agenda(5L), agenda(6L)));
 
-        var response = service.agregarProgramacion(1L, programacion(LocalDate.of(2027, 3, 10)));
+        var response = service.agregarProgramacion(1L, programacion(LocalDate.now().plusMonths(6)));
 
         assertEquals(2, response.getAgendas().size());
         verify(agendaClient).reservar(argThat(r -> r.getEventoId() == 1L && "Torneo de futbol".equals(r.getTituloEvento())));
@@ -278,7 +279,7 @@ class EventoServiceImplTest {
         when(agendaClient.getByEvento(1L)).thenReturn(List.of(agenda(5L), agenda(6L)));
 
         var ex = assertThrows(ResponseStatusException.class, () -> service.decidir(1L, DecisionRequestDTO.builder()
-                .accion(AccionOrganizador.REPROGRAMAR).nuevaFechaInicio(LocalDate.of(2026, 12, 1))
+                .accion(AccionOrganizador.REPROGRAMAR).nuevaFechaInicio(LocalDate.now().plusDays(30))
                 .nuevaHoraInicio(LocalTime.of(9, 0)).nuevaHoraFin(LocalTime.of(11, 0)).build()));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
@@ -292,7 +293,7 @@ class EventoServiceImplTest {
         when(agendaClient.getByEvento(1L)).thenReturn(List.of(agenda(5L), agenda(6L)));
 
         var response = service.decidir(1L, DecisionRequestDTO.builder().accion(AccionOrganizador.REPROGRAMAR)
-                .agendaId(6L).nuevaFechaInicio(LocalDate.of(2026, 12, 1))
+                .agendaId(6L).nuevaFechaInicio(LocalDate.now().plusDays(30))
                 .nuevaHoraInicio(LocalTime.of(9, 0)).nuevaHoraFin(LocalTime.of(11, 0)).build());
 
         assertEquals(EstadoEvento.REPROGRAMADO, response.getEstado());

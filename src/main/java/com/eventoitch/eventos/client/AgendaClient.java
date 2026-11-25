@@ -14,6 +14,10 @@ public interface AgendaClient {
     @PostMapping(value = "api/agenda/reservar")
     AgendaDTO reservar(@RequestBody AgendaReservaDTO request);
 
+    /** Todas las programaciones activas (una sola llamada para armar listas de eventos). */
+    @GetMapping(value = "api/agenda")
+    List<AgendaDTO> getAll();
+
     @GetMapping(value = "api/agenda/evento/{eventoId}")
     List<AgendaDTO> getByEvento(@PathVariable("eventoId") Long eventoId);
 

@@ -11,17 +11,22 @@ import com.eventoitch.eventos.mapper.EventoMapper;
 import com.eventoitch.eventos.repository.EventoSpecs;
 import com.eventoitch.eventos.repository.IEventoRepository;
 import com.eventoitch.eventos.service.EventoService;
+import com.eventoitch.eventos.util.TtlCache;
 import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Primary;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -36,6 +41,10 @@ public class EventoServiceImpl implements EventoService {
     private final CategoriaClient categoriaClient;
     private final EspacioClient espacioClient;
     private final AgendaClient agendaClient;
+
+    /** Espacios y categorias casi no cambian: se reutilizan 30 s para no repetir consultas remotas al guardar. */
+    private final TtlCache<Long, EspacioDTO> cacheEspacios = new TtlCache<>(30_000);
+    private final TtlCache<Long, CategoriaDTO> cacheCategorias = new TtlCache<>(30_000);
     private final NotificacionClient notificacionClient;
 
     // ---------------------------------------------------------------- Escenario 1: registro de evento
@@ -44,6 +53,7 @@ public class EventoServiceImpl implements EventoService {
     public EventoResponseDTO save(EventoRequestDTO request) {
         log.info("Registrando evento '{}' con {} programacion(es)", request.getTitulo(),
                 request.getProgramaciones().size());
+        validarProgramaciones(request.getProgramaciones());
         validarCategoria(request.getCategoriaId());
         request.getProgramaciones().forEach(p ->
                 validarEspacioParaEvento(getEspacioOrThrow(p.getEspacioId()), request.getCupoMaximo(),
@@ -108,17 +118,17 @@ public class EventoServiceImpl implements EventoService {
 
     @Override
     public List<EventoResponseDTO> getAll() {
-        return iEventoRepository.findByEstatus(1).stream().map(this::toResponse).toList();
+        return toResponses(iEventoRepository.findByEstatus(1));
     }
 
     @Override
     public List<EventoResponseDTO> getByCategoria(Long categoriaId) {
-        return iEventoRepository.findByCategoriaIdAndEstatus(categoriaId, 1).stream().map(this::toResponse).toList();
+        return toResponses(iEventoRepository.findByCategoriaIdAndEstatus(categoriaId, 1));
     }
 
     @Override
     public List<EventoResponseDTO> getByOrganizador(Long organizadorId) {
-        return iEventoRepository.findByOrganizadorIdAndEstatus(organizadorId, 1).stream().map(this::toResponse).toList();
+        return toResponses(iEventoRepository.findByOrganizadorIdAndEstatus(organizadorId, 1));
     }
 
     @Override
@@ -137,9 +147,8 @@ public class EventoServiceImpl implements EventoService {
                 return List.of();
             }
         }
-        return iEventoRepository
-                .findAll(EventoSpecs.desde(filtro.getId(), filtro.getTitulo(), idsPorLugar), Sort.by("idEvento"))
-                .stream().map(this::toResponse).toList();
+        return toResponses(iEventoRepository
+                .findAll(EventoSpecs.desde(filtro.getId(), filtro.getTitulo(), idsPorLugar), Sort.by("idEvento")));
     }
 
     // ---------------------------------------------------------------- actualizacion y baja
@@ -345,14 +354,34 @@ public class EventoServiceImpl implements EventoService {
         }
     }
 
+    /** Reglas de fechas y horas de cada programacion: no fechas pasadas, fin despues de inicio. */
+    private void validarProgramaciones(List<ProgramacionDTO> programaciones) {
+        LocalDate hoy = LocalDate.now();
+        for (ProgramacionDTO p : programaciones) {
+            if (p.getFechaInicio().isBefore(hoy)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "La fecha de inicio no puede ser pasada: " + p.getFechaInicio());
+            }
+            LocalDate fin = p.getFechaFin() != null ? p.getFechaFin() : p.getFechaInicio();
+            if (fin.isBefore(p.getFechaInicio())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "fechaFin (" + fin + ") no puede ser antes de fechaInicio (" + p.getFechaInicio() + ")");
+            }
+            if (!p.getHoraFin().isAfter(p.getHoraInicio())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "horaFin (" + p.getHoraFin() + ") debe ser despues de horaInicio (" + p.getHoraInicio() + ")");
+            }
+        }
+    }
+
     private void validarCategoria(Long categoriaId) {
         CategoriaDTO categoria;
         try {
-            categoria = categoriaClient.getCategoriaById(categoriaId);
+            categoria = cacheCategorias.get(categoriaId, () -> categoriaClient.getCategoriaById(categoriaId));
         } catch (FeignException.NotFound e) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Categoria no encontrada: " + categoriaId);
-        } catch (FeignException e) {
-            log.error("Error consultando Categorias: {}", e.getMessage());
+        } catch (RuntimeException e) {
+            log.error("Error consultando el servicio de Categorias: {}", e.getMessage());
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "El servicio de Categorias no responde");
         }
         if (categoria.getEstatus() != null && categoria.getEstatus() == 0) {
@@ -363,7 +392,7 @@ public class EventoServiceImpl implements EventoService {
     private EspacioDTO getEspacioOrThrow(Long espacioId) {
         EspacioDTO espacio;
         try {
-            espacio = espacioClient.getEspacioById(espacioId);
+            espacio = cacheEspacios.get(espacioId, () -> espacioClient.getEspacioById(espacioId));
         } catch (FeignException.NotFound e) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Espacio no encontrado: " + espacioId);
         } catch (FeignException e) {
@@ -415,6 +444,29 @@ public class EventoServiceImpl implements EventoService {
 
     private EventoResponseDTO toResponse(Evento evento) {
         return EventoMapper.mapToEventoResponseDTO(evento, getAgendasOrNull(evento.getIdEvento()));
+    }
+
+    /**
+     * Arma varias respuestas con UNA sola llamada a Agenda (antes era una llamada por evento, y cada una
+     * cruzaba internet hasta TiDB). Con un solo evento se usa la consulta por evento.
+     */
+    private List<EventoResponseDTO> toResponses(List<Evento> eventos) {
+        if (eventos.size() <= 1) {
+            return eventos.stream().map(this::toResponse).toList();
+        }
+        Map<Long, List<AgendaDTO>> porEvento;
+        try {
+            porEvento = agendaClient.getAll().stream()
+                    .sorted(Comparator.comparing(AgendaDTO::getFechaInicio, Comparator.nullsLast(Comparator.naturalOrder()))
+                            .thenComparing(AgendaDTO::getHoraInicio, Comparator.nullsLast(Comparator.naturalOrder())))
+                    .collect(Collectors.groupingBy(AgendaDTO::getEventoId));
+        } catch (RuntimeException e) {
+            log.warn("No se pudieron obtener las agendas: {}", e.getMessage());
+            return eventos.stream().map(ev -> EventoMapper.mapToEventoResponseDTO(ev, null)).toList();
+        }
+        return eventos.stream()
+                .map(ev -> EventoMapper.mapToEventoResponseDTO(ev, porEvento.getOrDefault(ev.getIdEvento(), List.of())))
+                .toList();
     }
 
     /** Degradacion controlada al leer: si Agenda falla, el evento se devuelve con agendas null. */
