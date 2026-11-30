@@ -15,13 +15,7 @@ public interface EventoService {
 
     EventoResponseDTO getById(Long idEvento);
 
-    List<EventoResponseDTO> getAll();
-
-    List<EventoResponseDTO> getByCategoria(Long categoriaId);
-
-    List<EventoResponseDTO> getByOrganizador(Long organizadorId);
-
-    /** Busca por nombre, id o lugar (nombre o id del espacio). Los filtros informados se combinan con AND. */
+    /** Busca por nombre, id, categoria, organizador o lugar (nombre o id del espacio). Los filtros informados se combinan con AND. */
     List<EventoResponseDTO> buscar(EventoFiltroDTO filtro);
 
     /** Agrega otra fecha/lugar a un evento existente (otra parte del ciclo u otro ciclo escolar). */

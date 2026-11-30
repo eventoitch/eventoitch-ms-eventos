@@ -20,4 +20,7 @@ public class EventoFiltroDTO {
     /** Parte del nombre del lugar (espacio) donde se programo el evento. */
     private String lugar;
     private Long espacioId;
+    private Long categoriaId;
+    private Long organizadorId;
+    private String ciclo;
 }

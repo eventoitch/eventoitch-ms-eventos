@@ -27,19 +27,17 @@ public class EventoController {
         return ResponseEntity.status(HttpStatus.CREATED).body(eventoService.save(request));
     }
 
-    @GetMapping
-    public ResponseEntity<List<EventoResponseDTO>> getAll() {
-        return ResponseEntity.ok(eventoService.getAll());
-    }
-
-    /** Todos los parametros son opcionales y se combinan con AND. */
+    /** Listado unico de eventos activos. Parametros opcionales, combinados con AND; sin parametros los devuelve todos. */
     @GetMapping("buscar")
     public ResponseEntity<List<EventoResponseDTO>> buscar(@RequestParam(required = false) Long id,
                                                           @RequestParam(required = false) String titulo,
                                                           @RequestParam(required = false) String lugar,
-                                                          @RequestParam(required = false) Long espacioId) {
-        return ResponseEntity.ok(eventoService.buscar(
-                EventoFiltroDTO.builder().id(id).titulo(titulo).lugar(lugar).espacioId(espacioId).build()));
+                                                          @RequestParam(required = false) Long espacioId,
+                                                          @RequestParam(required = false) Long categoriaId,
+                                                          @RequestParam(required = false) Long organizadorId,
+                                                          @RequestParam(required = false) String ciclo) {
+        return ResponseEntity.ok(eventoService.buscar(EventoFiltroDTO.builder().id(id).titulo(titulo).lugar(lugar)
+                .espacioId(espacioId).categoriaId(categoriaId).organizadorId(organizadorId).ciclo(ciclo).build()));
     }
 
     @PostMapping("{idEvento}/programacion")
@@ -51,16 +49,6 @@ public class EventoController {
     @GetMapping("{idEvento}")
     public ResponseEntity<EventoResponseDTO> getById(@PathVariable Long idEvento) {
         return ResponseEntity.ok(eventoService.getById(idEvento));
-    }
-
-    @GetMapping("categoria/{categoriaId}")
-    public ResponseEntity<List<EventoResponseDTO>> getByCategoria(@PathVariable Long categoriaId) {
-        return ResponseEntity.ok(eventoService.getByCategoria(categoriaId));
-    }
-
-    @GetMapping("organizador/{organizadorId}")
-    public ResponseEntity<List<EventoResponseDTO>> getByOrganizador(@PathVariable Long organizadorId) {
-        return ResponseEntity.ok(eventoService.getByOrganizador(organizadorId));
     }
 
     @PutMapping("{idEvento}")

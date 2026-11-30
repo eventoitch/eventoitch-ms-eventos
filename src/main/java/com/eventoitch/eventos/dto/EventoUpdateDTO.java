@@ -1,6 +1,8 @@
 package com.eventoitch.eventos.dto;
 
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -25,4 +27,13 @@ public class EventoUpdateDTO {
 
     @Min(value = 1, message = "cupoMaximo debe ser mayor a 0")
     private Integer cupoMaximo;
+
+    /** Opcional (1 a 100): % de asistencia necesario para la constancia. Si no se manda, no cambia. */
+    @Min(value = 1, message = "porcentajeAsistenciaMinimo debe estar entre 1 y 100")
+    @Max(value = 100, message = "porcentajeAsistenciaMinimo debe estar entre 1 y 100")
+    private Integer porcentajeAsistenciaMinimo;
+
+    /** Opcional. Sirve tambien para asignar ciclo a los eventos anteriores. */
+    @Pattern(regexp = EventoRequestDTO.FORMATO_CICLO, message = "ciclo debe ser AAAA-1 o AAAA-2, por ejemplo 2027-1")
+    private String ciclo;
 }
