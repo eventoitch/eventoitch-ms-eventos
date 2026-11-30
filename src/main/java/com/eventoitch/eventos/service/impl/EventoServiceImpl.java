@@ -22,6 +22,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -46,6 +47,7 @@ public class EventoServiceImpl implements EventoService {
     private final TtlCache<Long, EspacioDTO> cacheEspacios = new TtlCache<>(30_000);
     private final TtlCache<Long, CategoriaDTO> cacheCategorias = new TtlCache<>(30_000);
     private final NotificacionClient notificacionClient;
+    private final Clock reloj;
 
     // ---------------------------------------------------------------- Escenario 1: registro de evento
 
@@ -59,13 +61,15 @@ public class EventoServiceImpl implements EventoService {
                 validarEspacioParaEvento(getEspacioOrThrow(p.getEspacioId()), request.getCupoMaximo(),
                         request.getEsAlAireLibre()));
 
-        Optional<Evento> existente = iEventoRepository.findByTituloIgnoreCaseAndOrganizadorId(
-                request.getTitulo(), request.getOrganizadorId());
-        if (existente.isPresent() && existente.get().getEstatus() == 1) {
+        List<Evento> mismos = iEventoRepository.findByTituloIgnoreCaseAndOrganizadorIdAndCiclo(
+                request.getTitulo(), request.getOrganizadorId(), request.getCiclo());
+        mismos.stream().filter(e -> e.getEstatus() == 1).findFirst().ifPresent(activo -> {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Ya existe un evento '" + request.getTitulo() + "' de este organizador (id "
-                            + existente.get().getIdEvento() + "). Para otra fecha o lugar usa POST api/evento/{id}/programacion");
-        }
+                    "Ya existe el evento '" + request.getTitulo() + "' de este organizador en el ciclo "
+                            + request.getCiclo() + " (id " + activo.getIdEvento()
+                            + "). Para otra fecha o lugar usa POST api/evento/{id}/programacion");
+        });
+        Optional<Evento> existente = mismos.stream().findFirst();
         Evento evento = existente.orElseGet(Evento::new);
         if (existente.isPresent()) {
             log.info("Reactivando evento inactivo {}", evento.getIdEvento());
@@ -117,21 +121,6 @@ public class EventoServiceImpl implements EventoService {
     }
 
     @Override
-    public List<EventoResponseDTO> getAll() {
-        return toResponses(iEventoRepository.findByEstatus(1));
-    }
-
-    @Override
-    public List<EventoResponseDTO> getByCategoria(Long categoriaId) {
-        return toResponses(iEventoRepository.findByCategoriaIdAndEstatus(categoriaId, 1));
-    }
-
-    @Override
-    public List<EventoResponseDTO> getByOrganizador(Long organizadorId) {
-        return toResponses(iEventoRepository.findByOrganizadorIdAndEstatus(organizadorId, 1));
-    }
-
-    @Override
     public List<EventoResponseDTO> buscar(EventoFiltroDTO filtro) {
         Set<Long> idsPorLugar = null;
         boolean hayLugar = filtro.getLugar() != null && !filtro.getLugar().isBlank();
@@ -148,7 +137,7 @@ public class EventoServiceImpl implements EventoService {
             }
         }
         return toResponses(iEventoRepository
-                .findAll(EventoSpecs.desde(filtro.getId(), filtro.getTitulo(), idsPorLugar), Sort.by("idEvento")));
+                .findAll(EventoSpecs.desde(filtro, idsPorLugar), Sort.by("idEvento")));
     }
 
     // ---------------------------------------------------------------- actualizacion y baja
@@ -168,6 +157,15 @@ public class EventoServiceImpl implements EventoService {
         }
         if (request.getDescripcion() != null) {
             evento.setDescripcion(request.getDescripcion());
+        }
+        if (request.getCiclo() != null) {
+            evento.setCiclo(request.getCiclo());
+        }
+        if (cambioTitulo || request.getCiclo() != null) {
+            validarEdicionUnica(evento);
+        }
+        if (request.getPorcentajeAsistenciaMinimo() != null) {
+            evento.setPorcentajeAsistenciaMinimo(request.getPorcentajeAsistenciaMinimo());
         }
         if (request.getCupoMaximo() != null) {
             // El cupo debe caber en todos los espacios donde se programo el evento.
@@ -347,6 +345,20 @@ public class EventoServiceImpl implements EventoService {
                         "Evento no encontrado: " + idEvento));
     }
 
+    /** No puede haber dos eventos activos con el mismo titulo, organizador y ciclo. */
+    private void validarEdicionUnica(Evento evento) {
+        if (evento.getCiclo() == null) {
+            return;
+        }
+        boolean repetido = iEventoRepository.findByTituloIgnoreCaseAndOrganizadorIdAndCiclo(
+                        evento.getTitulo(), evento.getOrganizadorId(), evento.getCiclo()).stream()
+                .anyMatch(e -> e.getEstatus() == 1 && !e.getIdEvento().equals(evento.getIdEvento()));
+        if (repetido) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Ya existe otro evento '" + evento.getTitulo() + "' de este organizador en el ciclo " + evento.getCiclo());
+        }
+    }
+
     private void validarModificable(Evento evento) {
         if (evento.getEstado() == EstadoEvento.CANCELADO || evento.getEstado() == EstadoEvento.FINALIZADO) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -356,7 +368,7 @@ public class EventoServiceImpl implements EventoService {
 
     /** Reglas de fechas y horas de cada programacion: no fechas pasadas, fin despues de inicio. */
     private void validarProgramaciones(List<ProgramacionDTO> programaciones) {
-        LocalDate hoy = LocalDate.now();
+        LocalDate hoy = LocalDate.now(reloj);
         for (ProgramacionDTO p : programaciones) {
             if (p.getFechaInicio().isBefore(hoy)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,

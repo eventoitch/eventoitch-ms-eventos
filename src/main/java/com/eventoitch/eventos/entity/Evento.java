@@ -43,6 +43,14 @@ public class Evento {
     @Column(name = "estado", nullable = false)
     private EstadoEvento estado;
 
+    /** % de asistencia para la constancia; null = automatico segun la duracion (lo calcula Asistencia). */
+    @Column(name = "porcentajeAsistenciaMinimo")
+    private Integer porcentajeAsistenciaMinimo;
+
+    /** Edicion del evento: AAAA-1 (enero a junio) o AAAA-2 (agosto a diciembre). Null en registros anteriores. */
+    @Column(name = "ciclo", length = 6)
+    private String ciclo;
+
     /** 1 = activo, 0 = inactivo (borrado logico). */
     @Column(name = "estatus", nullable = false)
     private Integer estatus;

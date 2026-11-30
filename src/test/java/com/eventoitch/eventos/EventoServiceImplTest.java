@@ -21,8 +21,10 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
@@ -45,15 +47,20 @@ class EventoServiceImplTest {
     @Mock
     private NotificacionClient notificacionClient;
 
+    /** 18:30 en el plantel: en UTC ya es el dia siguiente. */
+    private static final LocalDate HOY = LocalDate.of(2026, 11, 29);
+    private static final Clock RELOJ = Clock.fixed(
+            HOY.atTime(18, 30).atZone(ZoneId.of("America/Mexico_City")).toInstant(), ZoneId.of("America/Mexico_City"));
+
     private EventoServiceImpl service;
     private EventoRequestDTO request;
 
     @BeforeEach
     void setUp() {
-        service = new EventoServiceImpl(repository, categoriaClient, espacioClient, agendaClient, notificacionClient);
-        request = EventoRequestDTO.builder().titulo("Torneo de futbol").categoriaId(1L)
+        service = new EventoServiceImpl(repository, categoriaClient, espacioClient, agendaClient, notificacionClient, RELOJ);
+        request = EventoRequestDTO.builder().titulo("Torneo de futbol").ciclo("2027-1").categoriaId(1L)
                 .organizadorId(7L).cupoMaximo(100).esAlAireLibre(true)
-                .programaciones(List.of(programacion(LocalDate.now().plusDays(10)))).build();
+                .programaciones(List.of(programacion(HOY.plusDays(10)))).build();
     }
 
     private ProgramacionDTO programacion(LocalDate fecha) {
@@ -84,7 +91,7 @@ class EventoServiceImplTest {
     @Test
     void saveReservaAgendaYDejaEventoProgramado() {
         categoriaYEspacioValidos();
-        when(repository.findByTituloIgnoreCaseAndOrganizadorId(any(), any())).thenReturn(Optional.empty());
+        when(repository.findByTituloIgnoreCaseAndOrganizadorIdAndCiclo(any(), any(), any())).thenReturn(List.of());
         when(repository.save(any(Evento.class))).thenAnswer(i -> {
             Evento e = i.getArgument(0);
             e.setIdEvento(1L);
@@ -100,9 +107,9 @@ class EventoServiceImplTest {
 
     @Test
     void saveConVariasProgramacionesReservaUnaAgendaPorCada() {
-        request.setProgramaciones(List.of(programacion(LocalDate.now().plusDays(10)), programacion(LocalDate.now().plusMonths(6))));
+        request.setProgramaciones(List.of(programacion(HOY.plusDays(10)), programacion(HOY.plusMonths(6))));
         categoriaYEspacioValidos();
-        when(repository.findByTituloIgnoreCaseAndOrganizadorId(any(), any())).thenReturn(Optional.empty());
+        when(repository.findByTituloIgnoreCaseAndOrganizadorIdAndCiclo(any(), any(), any())).thenReturn(List.of());
         when(repository.save(any(Evento.class))).thenAnswer(i -> {
             Evento e = i.getArgument(0);
             e.setIdEvento(1L);
@@ -118,9 +125,9 @@ class EventoServiceImplTest {
 
     @Test
     void saveSiFallaLaSegundaProgramacionLiberaLaPrimeraYDeshaceElEvento() {
-        request.setProgramaciones(List.of(programacion(LocalDate.now().plusDays(10)), programacion(LocalDate.now().plusMonths(6))));
+        request.setProgramaciones(List.of(programacion(HOY.plusDays(10)), programacion(HOY.plusMonths(6))));
         categoriaYEspacioValidos();
-        when(repository.findByTituloIgnoreCaseAndOrganizadorId(any(), any())).thenReturn(Optional.empty());
+        when(repository.findByTituloIgnoreCaseAndOrganizadorIdAndCiclo(any(), any(), any())).thenReturn(List.of());
         when(repository.save(any(Evento.class))).thenAnswer(i -> {
             Evento e = i.getArgument(0);
             e.setIdEvento(1L);
@@ -144,7 +151,7 @@ class EventoServiceImplTest {
         when(agendaClient.reservar(any())).thenReturn(agenda(6L));
         when(agendaClient.getByEvento(1L)).thenReturn(List.of(agenda(5L), agenda(6L)));
 
-        var response = service.agregarProgramacion(1L, programacion(LocalDate.now().plusMonths(6)));
+        var response = service.agregarProgramacion(1L, programacion(HOY.plusMonths(6)));
 
         assertEquals(2, response.getAgendas().size());
         verify(agendaClient).reservar(argThat(r -> r.getEventoId() == 1L && "Torneo de futbol".equals(r.getTituloEvento())));
@@ -206,7 +213,7 @@ class EventoServiceImplTest {
     @Test
     void saveConTraslapeEnAgendaDejaEventoInactivoYResponde409() {
         categoriaYEspacioValidos();
-        when(repository.findByTituloIgnoreCaseAndOrganizadorId(any(), any())).thenReturn(Optional.empty());
+        when(repository.findByTituloIgnoreCaseAndOrganizadorIdAndCiclo(any(), any(), any())).thenReturn(List.of());
         when(repository.save(any(Evento.class))).thenAnswer(i -> {
             Evento e = i.getArgument(0);
             e.setIdEvento(1L);
@@ -226,8 +233,8 @@ class EventoServiceImplTest {
     @Test
     void saveDeEventoActivoDuplicadoResponde409() {
         categoriaYEspacioValidos();
-        when(repository.findByTituloIgnoreCaseAndOrganizadorId(any(), any()))
-                .thenReturn(Optional.of(eventoGuardado(EstadoEvento.PROGRAMADO)));
+        when(repository.findByTituloIgnoreCaseAndOrganizadorIdAndCiclo(any(), any(), any()))
+                .thenReturn(List.of(eventoGuardado(EstadoEvento.PROGRAMADO)));
 
         var ex = assertThrows(ResponseStatusException.class, () -> service.save(request));
 
@@ -279,7 +286,7 @@ class EventoServiceImplTest {
         when(agendaClient.getByEvento(1L)).thenReturn(List.of(agenda(5L), agenda(6L)));
 
         var ex = assertThrows(ResponseStatusException.class, () -> service.decidir(1L, DecisionRequestDTO.builder()
-                .accion(AccionOrganizador.REPROGRAMAR).nuevaFechaInicio(LocalDate.now().plusDays(30))
+                .accion(AccionOrganizador.REPROGRAMAR).nuevaFechaInicio(HOY.plusDays(30))
                 .nuevaHoraInicio(LocalTime.of(9, 0)).nuevaHoraFin(LocalTime.of(11, 0)).build()));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
@@ -293,7 +300,7 @@ class EventoServiceImplTest {
         when(agendaClient.getByEvento(1L)).thenReturn(List.of(agenda(5L), agenda(6L)));
 
         var response = service.decidir(1L, DecisionRequestDTO.builder().accion(AccionOrganizador.REPROGRAMAR)
-                .agendaId(6L).nuevaFechaInicio(LocalDate.now().plusDays(30))
+                .agendaId(6L).nuevaFechaInicio(HOY.plusDays(30))
                 .nuevaHoraInicio(LocalTime.of(9, 0)).nuevaHoraFin(LocalTime.of(11, 0)).build());
 
         assertEquals(EstadoEvento.REPROGRAMADO, response.getEstado());
@@ -350,5 +357,26 @@ class EventoServiceImplTest {
         var ex = assertThrows(ResponseStatusException.class, () -> service.marcarEnRiesgo(1L));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    }
+
+    @Test
+    void porLaTardeLaFechaDeHoyNoCuentaComoPasada() {
+        categoriaYEspacioValidos();
+        when(repository.findByTituloIgnoreCaseAndOrganizadorIdAndCiclo(any(), any(), any())).thenReturn(List.of());
+        when(repository.save(any(Evento.class))).thenAnswer(i -> i.getArgument(0));
+        when(agendaClient.reservar(any())).thenReturn(agenda(5L));
+        request.setProgramaciones(List.of(programacion(HOY)));
+
+        assertDoesNotThrow(() -> service.save(request));
+    }
+
+    @Test
+    void fechaDeAyerResponde400() {
+        request.setProgramaciones(List.of(programacion(HOY.minusDays(1))));
+
+        var ex = assertThrows(ResponseStatusException.class, () -> service.save(request));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verifyNoInteractions(repository, agendaClient);
     }
 }

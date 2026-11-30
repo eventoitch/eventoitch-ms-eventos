@@ -25,6 +25,8 @@ public class EventoResponseDTO {
     private Boolean esAlAireLibre;
     private EstadoEvento estado;
     private Integer estatus;
+    private Integer porcentajeAsistenciaMinimo;
+    private String ciclo;
     /** Programaciones tomadas de Agenda (un evento puede tener varias); null si Agenda no responde. */
     private List<AgendaDTO> agendas;
 }

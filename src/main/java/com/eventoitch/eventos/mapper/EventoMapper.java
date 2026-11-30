@@ -27,6 +27,8 @@ public class EventoMapper {
         evento.setOrganizadorId(dto.getOrganizadorId());
         evento.setCupoMaximo(dto.getCupoMaximo());
         evento.setEsAlAireLibre(dto.getEsAlAireLibre());
+        evento.setPorcentajeAsistenciaMinimo(dto.getPorcentajeAsistenciaMinimo());
+        evento.setCiclo(dto.getCiclo());
         evento.setEstado(EstadoEvento.PROGRAMADO);
         evento.setEstatus(1);
     }
@@ -42,6 +44,8 @@ public class EventoMapper {
                 .esAlAireLibre(evento.getEsAlAireLibre())
                 .estado(evento.getEstado())
                 .estatus(evento.getEstatus())
+                .porcentajeAsistenciaMinimo(evento.getPorcentajeAsistenciaMinimo())
+                .ciclo(evento.getCiclo())
                 .agendas(agendas)
                 .build();
     }
