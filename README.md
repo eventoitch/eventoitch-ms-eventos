@@ -12,6 +12,24 @@ Microservicio de **Eventos** de EventoITCH. Registra los eventos, controla su es
 | Base de datos | `eventosITCH` (MySQL, MariaDB o TiDB) |
 | Stack | Java 17, Spring Boot 4.1.1, Spring Cloud 2025.1.3, JPA, OpenFeign, Eureka |
 
+## Producción
+
+| Dato | Valor |
+|---|---|
+| URL | `https://eventoitch-ms-eventos.onrender.com` |
+| Estado | [`/actuator/health`](https://eventoitch-ms-eventos.onrender.com/actuator/health) |
+| Plataforma | Render (plan Free) |
+| Docker | **Docker** (`Dockerfile` y `render.yaml`) |
+| Publicación | Render construye la imagen desde GitHub (Blueprint en la rama `main`). |
+| Base de datos | TiDB Cloud, `eventosITCH`, con usuario propio (solo `SELECT`, `INSERT`, `UPDATE`, `DELETE`) y `DDL_AUTO=validate` |
+| Registro en Eureka | Apagado (`EUREKA_ENABLED=false`): el equipo aún no publica el servidor |
+
+**Comprobado el 30-nov-2026:** `health` responde `UP`, sin token responde `401` y, con un token de prueba firmado con `JWT_SECRET`, las consultas leen la base de datos. También se comprobó en producción la llamada **Eventos → Agenda** con el token reenviado. No se han probado en producción las operaciones que crean o cambian datos.
+
+**Pendiente:** Faltan las URL reales de **Categorías, Espacios, Inscripciones y Notificaciones**: crear eventos y notificar todavía no funciona en producción.
+
+El servicio se duerme tras 15 minutos sin tráfico; la primera petición puede tardar varios minutos. Antes de una demostración, abre `/actuator/health` con unos minutos de anticipación.
+
 ## Cómo se relaciona con los otros servicios
 
 | Servicio | Para qué | Llamada | Si no responde |
@@ -34,7 +52,7 @@ Para que llegue el aviso, Notificaciones debe tener un tipo **activo que no requ
 
 Los datos de Categorías y Espacios se guardan en caché 30 segundos. Un cambio en ellos puede tardar ese tiempo en notarse.
 
-Las llamadas a otros servicios reenvían el header `Authorization` del usuario. Tienen 3 segundos de tiempo límite.
+Las llamadas a otros servicios reenvían el header `Authorization` del usuario. El tiempo límite es de 3 segundos por defecto (en producción, 10 s para conectar y 60 s para leer).
 
 ## Autenticación
 
@@ -352,6 +370,25 @@ Dentro del contenedor, `localhost` es el propio contenedor. Usa la IP o el nombr
 ```bash
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8083/api/evento/buscar
 ```
+
+## Postman
+
+| Archivo en `postman/` | Contenido |
+|---|---|
+| `ms-eventos.postman_collection.json` | Colección de este servicio |
+| `ms-eventos-produccion.postman_environment.json` | Ambiente de producción, **sin secretos** |
+
+1. En Postman: **Import** y elige los dos archivos.
+2. Arriba a la derecha, selecciona el ambiente **ms-eventos Produccion** (si dice *No Environment*, nada funciona).
+3. Pon el secreto del equipo en `jwt_secret` **solo como valor local**; no lo compartas ni lo sincronices. La colección firma un token de prueba de 15 minutos. Si ms-autenticacion te da un access token, ponlo en `token_manual`.
+4. Clic derecho en una carpeta → **Run folder**.
+
+Carpetas: 0. Salud; 1. Consultas (solo lectura; una de ellas hace que Eventos llame a Agenda); 2. Seguridad y errores (`401`, `404` y `400`); 3. MODIFICA DATOS DE PRODUCCION.
+
+- La carpeta **MODIFICA DATOS DE PRODUCCION** está bloqueada mientras `permitir_cambios` sea `no`. Si pones `si`, envía las peticiones una por una: crean, cambian o dan de baja datos reales y, en Eventos, la cancelación puede enviar notificaciones.
+- El token de prueba usa el rol de la variable `rol` (`ADMIN`). No prueba el inicio de sesión.
+- Antes de subir cambios a la colección, revisa que el ambiente no tenga el secreto ni tokens.
+- Para correr en local, cambia `eventos_url` por `http://localhost:8083`.
 
 ## Despliegue
 
