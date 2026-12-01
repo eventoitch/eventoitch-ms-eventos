@@ -19,7 +19,8 @@ Microservicio de **Eventos** de EventoITCH. Registra los eventos, controla su es
 | Agenda | Reservar, cambiar, liberar y consultar fechas y lugares | `/api/agenda/...` | Ver abajo |
 | Categorías | Validar que la categoría exista y esté activa | `GET /api/categorias/{id}` | `503` |
 | Espacios | Validar existencia, estado, capacidad y si es al aire libre | `GET /api/espacios/{id}` | `503` |
-| Notificaciones | Avisar a los inscritos cuando hay cambios | `POST /api/notificacion/evento` | Solo se escribe en el log |
+| Inscripciones | Saber a quién avisar | `GET /api/inscripciones/evento/{id}` (solo ORGANIZADOR o ADMINISTRADOR) | Solo se escribe en el log |
+| Notificaciones | Avisar a cada inscrito cuando hay cambios | `GET /api/tipos-notificacion`, `POST /api/notificaciones` y `POST /api/notificaciones/{id}/enviar` | Solo se escribe en el log |
 
 Comportamiento cuando falla Agenda:
 
@@ -27,7 +28,9 @@ Comportamiento cuando falla Agenda:
 - **Al reservar, reprogramar, cambiar de lugar o filtrar por lugar**, la petición falla. Se conserva el código de Agenda (por ejemplo `409` por traslape) o se responde `503`.
 - **Al dar de baja, cancelar el evento completo o cambiar el título**, el cambio se guarda en Eventos aunque Agenda falle. Solo queda una advertencia en el log, así que Agenda puede quedar desactualizada.
 
-Quién consume este servicio: **ms-asistencia** usa `GET /api/evento/{id}` y `GET /api/evento/buscar`.
+Quién consume este servicio: **ms-asistencia** usa `GET /api/evento/{id}` y `GET /api/evento/buscar`. **ms-clima**, **ms-inscripciones** y **ms-constancias** usan la consulta por id; los dos últimos también `buscar?titulo=` y `GET /api/evento`.
+
+Para que llegue el aviso, Notificaciones debe tener un tipo **activo que no requiera correo** (se prefiere el llamado `SISTEMA`). Se avisa uno por uno a los `INSCRITO`, con el token de quien tomó la decisión.
 
 Los datos de Categorías y Espacios se guardan en caché 30 segundos. Un cambio en ellos puede tardar ese tiempo en notarse.
 
@@ -83,6 +86,7 @@ Un evento `CANCELADO` o `FINALIZADO` ya no se puede modificar (`409`). La excepc
 |---|---|---|---|
 | POST | `/api/evento/save` | Crea un evento y reserva sus programaciones | `201` |
 | GET | `/api/evento/buscar` | Lista los eventos activos, con filtros opcionales | `200` |
+| GET | `/api/evento` | Todos los eventos activos (igual que `buscar` sin filtros) | `200` |
 | GET | `/api/evento/{idEvento}` | Consulta un evento | `200` |
 | POST | `/api/evento/{idEvento}/programacion` | Agrega otra fecha o lugar | `201` |
 | PUT | `/api/evento/{idEvento}` | Edita los datos descriptivos | `200` |
@@ -191,7 +195,7 @@ Devuelve el evento con sus `agendas`. Responde `404` si no existe o está dado d
 }
 ```
 
-Valida el espacio, el cupo y `esAlAireLibre`. Agenda valida los rangos y el traslape. **Aquí no se rechazan fechas pasadas.**
+Valida el espacio, el cupo y `esAlAireLibre`. Las fechas y horas siguen las mismas reglas que al crear el evento (no se aceptan fechas pasadas). Agenda valida el traslape.
 
 ### PUT `/api/evento/{idEvento}`
 
@@ -255,13 +259,15 @@ Ejemplos:
 { "accion": "CANCELAR", "motivo": "Falta de ponentes" }
 ```
 
-- En `REPROGRAMAR`, son obligatorias `nuevaFechaInicio`, `nuevaHoraInicio` y `nuevaHoraFin`. Sin `nuevaFechaFin`, se conserva la duración en días. **No se rechazan fechas pasadas.**
+- En `REPROGRAMAR`, son obligatorias `nuevaFechaInicio`, `nuevaHoraInicio` y `nuevaHoraFin`. Sin `nuevaFechaFin`, se conserva la duración en días. No se aceptan fechas pasadas.
 - En `CAMBIAR_UBICACION`, se valida el cupo del espacio nuevo, pero no que coincida `esAlAireLibre`. Con una sola programación, ese campo toma el valor del espacio nuevo.
 - Excepto con `MANTENER`, se intenta notificar a los inscritos.
 
 ### PUT `/api/evento/{idEvento}/finalizar`
 
 Sin body. Cambia el estado a `FINALIZADO`. Después ya no se registra asistencia.
+
+Solo se permite cuando ya terminaron **todas** las programaciones; si falta alguna o el evento no tiene, responde `409`. Si Agenda no responde, `503`.
 
 ## Errores
 
@@ -273,7 +279,9 @@ Sin body. Cambia el estado a `FINALIZADO`. Después ya no se registra asistencia
 | `409` | Evento duplicado, traslape de horario, o evento cancelado o finalizado |
 | `503` | Un servicio necesario no responde |
 
-El formato **no es el mismo en todos los casos**. Los errores de seguridad (`401`, `403`) traen `timestamp`, `status`, `error`, `mensaje`, `ruta` y `detalles`. Los demás usan el formato de Spring Boot, donde el texto viene en `message`.
+Todos los errores usan el formato común: `timestamp`, `status`, `error`, `mensaje`, `ruta` y `detalles`. En los errores de validación del cuerpo, `detalles` lista `campo` y `mensaje`.
+
+`GET /actuator/health` y `GET /actuator/info` no piden token.
 
 ## Cómo ejecutarlo
 
@@ -294,6 +302,7 @@ El formato **no es el mismo en todos los casos**. Los errores de seguridad (`401
 | `AGENDA_URL` | `http://localhost:8084` | URL de Agenda |
 | `ESPACIOS_URL` | `http://localhost:8086` | URL de Espacios |
 | `NOTIFICACIONES_URL` | `http://localhost:8091` | URL de Notificaciones |
+| `INSCRIPCIONES_URL` | `http://localhost:8087` | URL de Inscripciones |
 | `CATEGORIAS_URL` | vacío (usa Eureka) | URL de Categorías. Sin Eureka, hay que definirla |
 | `ZONA_HORARIA` | `America/Mexico_City` | Para rechazar fechas pasadas |
 | `EUREKA_ENABLED` | `false` | `true` para registrarse en Eureka |
@@ -302,7 +311,7 @@ El formato **no es el mismo en todos los casos**. Los errores de seguridad (`401
 
 `.env.example` solo es una referencia: Spring Boot **no carga `.env` automáticamente**. Exporta las variables en tu terminal o configúralas en tu IDE. No subas secretos al repositorio.
 
-> **Cuidado con Eureka:** si dejas vacía una URL, Feign busca el nombre `agenda`, `categorias`, `espacios` o `notificaciones`. El servicio destino debe estar registrado con ese mismo nombre. En el código actual, Agenda se registra como `ms-agenda`, que no coincide con `agenda`, así que conviene mantener `AGENDA_URL` definida.
+> **Eureka:** si una URL queda vacía, Feign busca `ms-agenda`, `categorias`, `ms-espacios`, `inscripciones` o `ms-notificaciones`, los nombres con que se registra cada servicio. Para eso, el servicio destino debe tener el cliente de Eureka. Los valores por defecto apuntan a `localhost`: para usar Eureka define la variable **vacía** (por ejemplo `AGENDA_URL=`).
 
 ### Con el wrapper de Maven
 
@@ -326,6 +335,7 @@ docker run --rm -p 8083:8083 \
   -e ESPACIOS_URL='http://<host-espacios>:8086' \
   -e CATEGORIAS_URL='http://<host-categorias>:8088' \
   -e NOTIFICACIONES_URL='http://<host-notificaciones>:8091' \
+  -e INSCRIPCIONES_URL='http://<host-inscripciones>:<puerto>' \
   eventoitch/ms-eventos
 ```
 
@@ -343,6 +353,10 @@ Dentro del contenedor, `localhost` es el propio contenedor. Usa la IP o el nombr
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8083/api/evento/buscar
 ```
 
+## Despliegue
+
+Ver [DESPLIEGUE.md](DESPLIEGUE.md). Funciona con MySQL, MariaDB o TiDB (por defecto) y con PostgreSQL (`SPRING_PROFILES_ACTIVE=postgres`). Variables de hosting: [.env.produccion.example](.env.produccion.example). El puerto se toma de `PORT`; el SQL se imprime solo con `SHOW_SQL=true`.
+
 ## Estructura del código
 
 Dentro de `src/main/java/com/eventoitch/eventos/`:
@@ -359,5 +373,4 @@ Dentro de `src/main/java/com/eventoitch/eventos/`:
 
 ## Notas
 
-- `CategoriasDbConfig`, `CategoriaDbRepository` y las variables `CATEGORIAS_DB_*` permiten leer la BD de Categorías, pero **el flujo actual no los usa**. La categoría se valida por HTTP. El comentario en `application.properties` está desactualizado.
-- `ddl-auto=update` modifica el esquema al arrancar y `show-sql=true` imprime las consultas. Revisa ambos si usas una BD compartida.
+- `DDL_AUTO` es `update` por defecto y modifica el esquema al arrancar; en producción usa `validate`.

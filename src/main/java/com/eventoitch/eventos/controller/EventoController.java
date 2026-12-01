@@ -9,10 +9,10 @@ import com.eventoitch.eventos.dto.ProgramacionDTO;
 import com.eventoitch.eventos.service.EventoService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.net.URI;
 import java.util.List;
 
 @RestController
@@ -24,7 +24,8 @@ public class EventoController {
 
     @PostMapping("save")
     public ResponseEntity<EventoResponseDTO> save(@Valid @RequestBody EventoRequestDTO request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(eventoService.save(request));
+        EventoResponseDTO creado = eventoService.save(request);
+        return ResponseEntity.created(URI.create("/api/evento/" + creado.getIdEvento())).body(creado);
     }
 
     /** Listado unico de eventos activos. Parametros opcionales, combinados con AND; sin parametros los devuelve todos. */
@@ -40,10 +41,17 @@ public class EventoController {
                 .espacioId(espacioId).categoriaId(categoriaId).organizadorId(organizadorId).ciclo(ciclo).build()));
     }
 
+    /** Todos los eventos activos. Lo usan Inscripciones y Constancias; equivale a buscar sin filtros. */
+    @GetMapping
+    public ResponseEntity<List<EventoResponseDTO>> listar() {
+        return ResponseEntity.ok(eventoService.buscar(new EventoFiltroDTO()));
+    }
+
     @PostMapping("{idEvento}/programacion")
     public ResponseEntity<EventoResponseDTO> agregarProgramacion(@PathVariable Long idEvento,
                                                                  @Valid @RequestBody ProgramacionDTO programacion) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(eventoService.agregarProgramacion(idEvento, programacion));
+        return ResponseEntity.created(URI.create("/api/evento/" + idEvento))
+                .body(eventoService.agregarProgramacion(idEvento, programacion));
     }
 
     @GetMapping("{idEvento}")

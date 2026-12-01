@@ -3,7 +3,6 @@ package com.eventoitch.eventos.service.impl;
 import com.eventoitch.eventos.client.AgendaClient;
 import com.eventoitch.eventos.client.CategoriaClient;
 import com.eventoitch.eventos.client.EspacioClient;
-import com.eventoitch.eventos.client.NotificacionClient;
 import com.eventoitch.eventos.dto.*;
 import com.eventoitch.eventos.entity.EstadoEvento;
 import com.eventoitch.eventos.entity.Evento;
@@ -11,6 +10,7 @@ import com.eventoitch.eventos.mapper.EventoMapper;
 import com.eventoitch.eventos.repository.EventoSpecs;
 import com.eventoitch.eventos.repository.IEventoRepository;
 import com.eventoitch.eventos.service.EventoService;
+import com.eventoitch.eventos.service.NotificadorInscritos;
 import com.eventoitch.eventos.util.TtlCache;
 import feign.FeignException;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +24,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -46,7 +47,7 @@ public class EventoServiceImpl implements EventoService {
     /** Espacios y categorias casi no cambian: se reutilizan 30 s para no repetir consultas remotas al guardar. */
     private final TtlCache<Long, EspacioDTO> cacheEspacios = new TtlCache<>(30_000);
     private final TtlCache<Long, CategoriaDTO> cacheCategorias = new TtlCache<>(30_000);
-    private final NotificacionClient notificacionClient;
+    private final NotificadorInscritos notificador;
     private final Clock reloj;
 
     // ---------------------------------------------------------------- Escenario 1: registro de evento
@@ -96,6 +97,7 @@ public class EventoServiceImpl implements EventoService {
     public EventoResponseDTO agregarProgramacion(Long idEvento, ProgramacionDTO programacion) {
         Evento evento = getEventoOrThrow(idEvento);
         validarModificable(evento);
+        validarProgramaciones(List.of(programacion));
         validarEspacioParaEvento(getEspacioOrThrow(programacion.getEspacioId()), evento.getCupoMaximo(),
                 evento.getEsAlAireLibre());
         try {
@@ -232,6 +234,7 @@ public class EventoServiceImpl implements EventoService {
     public EventoResponseDTO finalizar(Long idEvento) {
         Evento evento = getEventoOrThrow(idEvento);
         validarModificable(evento);
+        validarTerminado(evento);
         evento.setEstado(EstadoEvento.FINALIZADO);
         return toResponse(iEventoRepository.save(evento));
     }
@@ -263,6 +266,9 @@ public class EventoServiceImpl implements EventoService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "nuevaFechaInicio, nuevaHoraInicio y nuevaHoraFin son obligatorias para REPROGRAMAR");
         }
+        validarProgramaciones(List.of(ProgramacionDTO.builder()
+                .fechaInicio(decision.getNuevaFechaInicio()).fechaFin(decision.getNuevaFechaFin())
+                .horaInicio(decision.getNuevaHoraInicio()).horaFin(decision.getNuevaHoraFin()).build()));
         AgendaDTO agenda = resolverAgenda(evento, getAgendasOrThrow(evento.getIdEvento()), decision.getAgendaId());
         try {
             agendaClient.actualizar(agenda.getIdAgenda(), AgendaReservaDTO.builder()
@@ -318,22 +324,18 @@ public class EventoServiceImpl implements EventoService {
 
     /** Notificar es de mejor esfuerzo: el evento ya cambio de estado y no se debe revertir. */
     private void notificarInscritos(Evento evento, DecisionRequestDTO decision) {
-        String accion = switch (decision.getAccion()) {
+        // Cancelar una sola programacion de varias no cancela el evento.
+        boolean soloUnaProgramacion = decision.getAccion() == AccionOrganizador.CANCELAR
+                && evento.getEstado() != EstadoEvento.CANCELADO;
+        String accion = soloUnaProgramacion ? "modificado (se cancelo una de sus fechas)" : switch (decision.getAccion()) {
             case CANCELAR -> "cancelado";
             case REPROGRAMAR -> "reprogramado";
             case CAMBIAR_UBICACION -> "cambiado de ubicacion";
             default -> "actualizado";
         };
         String motivo = decision.getMotivo() == null || decision.getMotivo().isBlank() ? "" : " Motivo: " + decision.getMotivo();
-        try {
-            notificacionClient.notificarInscritos(NotificacionEventoDTO.builder()
-                    .eventoId(evento.getIdEvento())
-                    .titulo("Evento " + accion + ": " + evento.getTitulo())
-                    .mensaje("El evento '" + evento.getTitulo() + "' ha sido " + accion + "." + motivo)
-                    .tipo("SISTEMA").build());
-        } catch (RuntimeException e) {
-            log.warn("No se pudo notificar a los inscritos del evento {}: {}", evento.getIdEvento(), e.getMessage());
-        }
+        notificador.avisar(evento.getIdEvento(), "Evento " + accion + ": " + evento.getTitulo(),
+                "El evento '" + evento.getTitulo() + "' ha sido " + accion + "." + motivo);
     }
 
     // ---------------------------------------------------------------- validaciones y helpers
@@ -363,6 +365,22 @@ public class EventoServiceImpl implements EventoService {
         if (evento.getEstado() == EstadoEvento.CANCELADO || evento.getEstado() == EstadoEvento.FINALIZADO) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "El evento " + evento.getIdEvento() + " esta " + evento.getEstado() + " y no se puede modificar");
+        }
+    }
+
+    /** Solo se finaliza cuando ya terminaron todas las programaciones: asi no queda un espacio apartado a futuro. */
+    private void validarTerminado(Evento evento) {
+        List<AgendaDTO> agendas = getAgendasOrThrow(evento.getIdEvento());
+        if (agendas.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "El evento " + evento.getIdEvento() + " no tiene programaciones: no se puede finalizar");
+        }
+        LocalDateTime ahora = LocalDateTime.now(reloj);
+        boolean pendiente = agendas.stream().anyMatch(a -> ahora.isBefore(
+                (a.getFechaFin() != null ? a.getFechaFin() : a.getFechaInicio()).atTime(a.getHoraFin())));
+        if (pendiente) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "El evento " + evento.getIdEvento() + " aun no termina: no se puede finalizar");
         }
     }
 
@@ -445,11 +463,11 @@ public class EventoServiceImpl implements EventoService {
 
     private String extraerMensaje(FeignException fe) {
         String body = fe.contentUTF8();
-        int i = body.indexOf("\"message\":\"");
+        int i = body.indexOf("\"mensaje\":\"");
         if (i < 0) {
             return "error " + fe.status();
         }
-        int inicio = i + "\"message\":\"".length();
+        int inicio = i + "\"mensaje\":\"".length();
         int fin = body.indexOf('"', inicio);
         return fin > inicio ? body.substring(inicio, fin) : "error " + fe.status();
     }

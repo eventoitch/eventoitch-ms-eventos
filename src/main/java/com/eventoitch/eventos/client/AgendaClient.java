@@ -8,7 +8,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
-@FeignClient(name = "agenda", url = "${agenda.service.url:}")
+@FeignClient(name = "ms-agenda", url = "${agenda.service.url:}")
 public interface AgendaClient {
 
     @PostMapping(value = "api/agenda/reservar")

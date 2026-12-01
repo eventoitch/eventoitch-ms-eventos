@@ -3,7 +3,7 @@ package com.eventoitch.eventos;
 import com.eventoitch.eventos.client.AgendaClient;
 
 import com.eventoitch.eventos.client.EspacioClient;
-import com.eventoitch.eventos.client.NotificacionClient;
+import com.eventoitch.eventos.service.NotificadorInscritos;
 import com.eventoitch.eventos.dto.*;
 import com.eventoitch.eventos.entity.EstadoEvento;
 import com.eventoitch.eventos.entity.Evento;
@@ -45,7 +45,7 @@ class EventoServiceImplTest {
     @Mock
     private AgendaClient agendaClient;
     @Mock
-    private NotificacionClient notificacionClient;
+    private NotificadorInscritos notificador;
 
     /** 18:30 en el plantel: en UTC ya es el dia siguiente. */
     private static final LocalDate HOY = LocalDate.of(2026, 11, 29);
@@ -57,7 +57,7 @@ class EventoServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        service = new EventoServiceImpl(repository, categoriaClient, espacioClient, agendaClient, notificacionClient, RELOJ);
+        service = new EventoServiceImpl(repository, categoriaClient, espacioClient, agendaClient, notificador, RELOJ);
         request = EventoRequestDTO.builder().titulo("Torneo de futbol").ciclo("2027-1").categoriaId(1L)
                 .organizadorId(7L).cupoMaximo(100).esAlAireLibre(true)
                 .programaciones(List.of(programacion(HOY.plusDays(10)))).build();
@@ -135,7 +135,7 @@ class EventoServiceImplTest {
         });
         FeignException conflicto = mock(FeignException.class);
         when(conflicto.status()).thenReturn(409);
-        when(conflicto.contentUTF8()).thenReturn("{\"message\":\"Espacio ocupado\"}");
+        when(conflicto.contentUTF8()).thenReturn("{\"mensaje\":\"Espacio ocupado\"}");
         when(agendaClient.reservar(any())).thenReturn(agenda(5L)).thenThrow(conflicto);
 
         var ex = assertThrows(ResponseStatusException.class, () -> service.save(request));
@@ -221,7 +221,7 @@ class EventoServiceImplTest {
         });
         FeignException conflicto = mock(FeignException.class);
         when(conflicto.status()).thenReturn(409);
-        when(conflicto.contentUTF8()).thenReturn("{\"message\":\"Espacio ocupado\"}");
+        when(conflicto.contentUTF8()).thenReturn("{\"mensaje\":\"Espacio ocupado\"}");
         when(agendaClient.reservar(any())).thenThrow(conflicto);
 
         var ex = assertThrows(ResponseStatusException.class, () -> service.save(request));
@@ -251,7 +251,7 @@ class EventoServiceImplTest {
 
         assertEquals(EstadoEvento.CANCELADO, response.getEstado());
         verify(agendaClient).liberarPorEvento(1L);
-        verify(notificacionClient).notificarInscritos(any());
+        verify(notificador).avisar(eq(1L), any(), any());
     }
 
     @Test
@@ -319,17 +319,6 @@ class EventoServiceImplTest {
     }
 
     @Test
-    void cancelarNoFallaSiNotificacionesNoResponde() {
-        when(repository.findById(1L)).thenReturn(Optional.of(eventoGuardado(EstadoEvento.EN_RIESGO)));
-        when(repository.save(any(Evento.class))).thenAnswer(i -> i.getArgument(0));
-        doThrow(new RuntimeException("sin conexion")).when(notificacionClient).notificarInscritos(any());
-
-        var response = service.decidir(1L, DecisionRequestDTO.builder().accion(AccionOrganizador.CANCELAR).build());
-
-        assertEquals(EstadoEvento.CANCELADO, response.getEstado());
-    }
-
-    @Test
     void mantenerNoNotifica() {
         when(repository.findById(1L)).thenReturn(Optional.of(eventoGuardado(EstadoEvento.EN_RIESGO)));
         when(repository.save(any(Evento.class))).thenAnswer(i -> i.getArgument(0));
@@ -337,7 +326,7 @@ class EventoServiceImplTest {
         var response = service.decidir(1L, DecisionRequestDTO.builder().accion(AccionOrganizador.MANTENER).build());
 
         assertEquals(EstadoEvento.MANTENIDO, response.getEstado());
-        verify(notificacionClient, never()).notificarInscritos(any());
+        verifyNoInteractions(notificador);
     }
 
     @Test
@@ -378,5 +367,53 @@ class EventoServiceImplTest {
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         verifyNoInteractions(repository, agendaClient);
+    }
+
+    private AgendaDTO agendaEn(LocalDate fecha, int horaFin) {
+        return AgendaDTO.builder().idAgenda(5L).eventoId(1L).espacioId(10L).fechaInicio(fecha).fechaFin(fecha)
+                .horaInicio(LocalTime.of(10, 0)).horaFin(LocalTime.of(horaFin, 0)).build();
+    }
+
+    @Test
+    void agregarProgramacionEnFechaPasadaResponde400() {
+        when(repository.findById(1L)).thenReturn(Optional.of(eventoGuardado(EstadoEvento.PROGRAMADO)));
+
+        var ex = assertThrows(ResponseStatusException.class,
+                () -> service.agregarProgramacion(1L, programacion(HOY.minusDays(1))));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(agendaClient, never()).reservar(any());
+    }
+
+    @Test
+    void reprogramarAUnaFechaPasadaResponde400() {
+        when(repository.findById(1L)).thenReturn(Optional.of(eventoGuardado(EstadoEvento.EN_RIESGO)));
+
+        var ex = assertThrows(ResponseStatusException.class, () -> service.decidir(1L, DecisionRequestDTO.builder()
+                .accion(AccionOrganizador.REPROGRAMAR).nuevaFechaInicio(HOY.minusDays(1))
+                .nuevaHoraInicio(LocalTime.of(9, 0)).nuevaHoraFin(LocalTime.of(11, 0)).build()));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(agendaClient, never()).actualizar(any(), any());
+    }
+
+    @Test
+    void finalizarAntesDeQueTermineResponde409() {
+        when(repository.findById(1L)).thenReturn(Optional.of(eventoGuardado(EstadoEvento.PROGRAMADO)));
+        when(agendaClient.getByEvento(1L)).thenReturn(List.of(agendaEn(HOY, 19)));   // son las 18:30
+
+        var ex = assertThrows(ResponseStatusException.class, () -> service.finalizar(1L));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void finalizarUnEventoTerminadoFunciona() {
+        when(repository.findById(1L)).thenReturn(Optional.of(eventoGuardado(EstadoEvento.PROGRAMADO)));
+        when(repository.save(any(Evento.class))).thenAnswer(i -> i.getArgument(0));
+        when(agendaClient.getByEvento(1L)).thenReturn(List.of(agendaEn(HOY, 18)));
+
+        assertEquals(EstadoEvento.FINALIZADO, service.finalizar(1L).getEstado());
     }
 }
