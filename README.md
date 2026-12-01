@@ -30,6 +30,28 @@ Microservicio de **Eventos** de EventoITCH. Registra los eventos, controla su es
 
 El servicio se duerme tras 15 minutos sin tráfico; la primera petición puede tardar varios minutos. Antes de una demostración, abre `/actuator/health` con unos minutos de anticipación.
 
+### URL de los servicios
+
+| Servicio | Variable en este servicio | URL de producción |
+|---|---|---|
+| Eventos (este servicio) | — | `https://eventoitch-ms-eventos.onrender.com` |
+| Agenda | `AGENDA_URL` | `https://eventoitch-agenda-bdbzbecrgbakejcn.belgiumcentral-01.azurewebsites.net` |
+| Asistencia (consume Eventos) | — | `https://eventoitch-ms-asistencia.onrender.com` |
+| Categorías | `CATEGORIAS_URL` | _Pendiente_ |
+| Espacios | `ESPACIOS_URL` | _Pendiente_ |
+| Inscripciones | `INSCRIPCIONES_URL` | _Pendiente_ |
+| Notificaciones | `NOTIFICACIONES_URL` | _Pendiente_ |
+| Eureka (del equipo) | `EUREKA_URL` | _Pendiente_ |
+| API Gateway (del equipo) | — | _Pendiente_ |
+
+Cuando se publique una URL pendiente:
+
+1. Si tiene variable en este servicio, cámbiala en Render: el servicio → **Environment** → guardar y volver a desplegar. Va sin `/` al final. Mientras no exista, puede dejarse el valor provisional `http://pendiente.invalid`.
+2. Para Eureka no basta la URL: sigue las variables de `.env.produccion.example` (`EUREKA_ENABLED=true` y las `EUREKA_INSTANCE_*`).
+3. Comprueba `/actuator/health`, prueba la integración y anota la URL en esta tabla.
+
+No escribas aquí contraseñas ni secretos (una URL de Eureka puede llevar usuario y contraseña: anótala sin ellos).
+
 ## Cómo se relaciona con los otros servicios
 
 | Servicio | Para qué | Llamada | Si no responde |
