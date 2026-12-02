@@ -22,11 +22,12 @@ Microservicio de **Eventos** de EventoITCH. Registra los eventos, controla su es
 | Docker | **Docker** (`Dockerfile` y `render.yaml`) |
 | Publicación | Render construye la imagen desde GitHub (Blueprint en la rama `main`). |
 | Base de datos | TiDB Cloud, `eventosITCH`, con usuario propio (solo `SELECT`, `INSERT`, `UPDATE`, `DELETE`) y `DDL_AUTO=validate` |
-| Registro en Eureka | Apagado (`EUREKA_ENABLED=false`): el equipo aún no publica el servidor |
+| Registro en Eureka | Activo (`EUREKA_ENABLED=true`, `hostName` público, `securePort` 443). Se registra como `MS-EVENTOS` en el servidor del equipo. |
+| Mantener despierto | Workflow `.github/workflows/keepalive.yml`: pide `/actuator/health` cada 10 min para que Render no lo duerma. |
 
 **Comprobado el 30-nov-2026:** `health` responde `UP`, sin token responde `401` y, con un token de prueba firmado con `JWT_SECRET`, las consultas leen la base de datos. También se comprobó en producción la llamada **Eventos → Agenda** con el token reenviado. No se han probado en producción las operaciones que crean o cambian datos.
 
-**Pendiente:** Faltan las URL reales de **Categorías, Espacios, Inscripciones y Notificaciones**: crear eventos y notificar todavía no funciona en producción.
+**Pendiente:** Faltan las URL reales de **Categorías, Espacios y Notificaciones**: crear eventos y notificar todavía no funciona en producción.
 
 El servicio se duerme tras 15 minutos sin tráfico; la primera petición puede tardar varios minutos. Antes de una demostración, abre `/actuator/health` con unos minutos de anticipación.
 
@@ -39,9 +40,9 @@ El servicio se duerme tras 15 minutos sin tráfico; la primera petición puede t
 | Asistencia (consume Eventos) | — | `https://eventoitch-ms-asistencia.onrender.com` |
 | Categorías | `CATEGORIAS_URL` | _Pendiente_ |
 | Espacios | `ESPACIOS_URL` | _Pendiente_ |
-| Inscripciones | `INSCRIPCIONES_URL` | _Pendiente_ |
+| Inscripciones | `INSCRIPCIONES_URL` | `https://eventoitch-ms-inscripciones-production.up.railway.app` |
 | Notificaciones | `NOTIFICACIONES_URL` | _Pendiente_ |
-| Eureka (del equipo) | `EUREKA_URL` | _Pendiente_ |
+| Eureka (del equipo) | `EUREKA_URL` | `https://eventoitch-eureka-server.onrender.com/eureka/` (sin usuario ni contraseña) |
 | API Gateway (del equipo) | — | _Pendiente_ |
 
 Cuando se publique una URL pendiente:
@@ -51,6 +52,10 @@ Cuando se publique una URL pendiente:
 3. Comprueba `/actuator/health`, prueba la integración y anota la URL en esta tabla.
 
 No escribas aquí contraseñas ni secretos (una URL de Eureka puede llevar usuario y contraseña: anótala sin ellos).
+
+### Pruebas en Postman
+
+La colección [`EventoITCH-eureka-produccion.postman_collection.json`](../eventoitch-docs/postman/EventoITCH-eureka-produccion.postman_collection.json) prueba Eureka (registro, estado `UP`, `hostName` que responde), la salud de Eventos y Asistencia, la seguridad (`401` sin token) y consultas GET con token. Solo lee datos. Importa también su environment (`EventoITCH-eureka-produccion.postman_environment.json`) y llena `eureka_user`, `eureka_password` y `token` ahí, no en la colección.
 
 ## Cómo se relaciona con los otros servicios
 
