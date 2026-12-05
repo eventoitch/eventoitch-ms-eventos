@@ -10,6 +10,8 @@ import com.eventoitch.eventos.service.EventoService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
 import java.net.URI;
@@ -22,8 +24,15 @@ public class EventoController {
 
     private final EventoService eventoService;
 
+    /**
+     * Crea un evento. Un ORGANIZADOR siempre lo crea a su nombre (usuarioId del token), aunque el cuerpo
+     * traiga otro organizadorId; un ADMINISTRADOR puede asignarlo y, si no lo manda, queda a su nombre.
+     * Los roles permitidos se revisan en SecurityConfig.
+     */
     @PostMapping("save")
-    public ResponseEntity<EventoResponseDTO> save(@Valid @RequestBody EventoRequestDTO request) {
+    public ResponseEntity<EventoResponseDTO> save(@Valid @RequestBody EventoRequestDTO request,
+                                                  @AuthenticationPrincipal Jwt jwt) {
+        request.setOrganizadorId(organizadorDe(request, jwt));
         EventoResponseDTO creado = eventoService.save(request);
         return ResponseEntity.created(URI.create("/api/evento/" + creado.getIdEvento())).body(creado);
     }
@@ -85,5 +94,11 @@ public class EventoController {
     @PutMapping("{idEvento}/finalizar")
     public ResponseEntity<EventoResponseDTO> finalizar(@PathVariable Long idEvento) {
         return ResponseEntity.ok(eventoService.finalizar(idEvento));
+    }
+
+    private static Long organizadorDe(EventoRequestDTO request, Jwt jwt) {
+        Long usuarioId = jwt.<Number>getClaim("usuarioId").longValue();
+        boolean esAdministrador = "ADMINISTRADOR".equals(jwt.getClaimAsString("rol"));
+        return esAdministrador && request.getOrganizadorId() != null ? request.getOrganizadorId() : usuarioId;
     }
 }

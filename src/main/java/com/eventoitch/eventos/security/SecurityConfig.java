@@ -3,6 +3,7 @@ package com.eventoitch.eventos.security;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.core.annotation.Order;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -25,6 +26,8 @@ import java.nio.charset.StandardCharsets;
  * Valida el JWT que emite ms-autenticacion (HS256, secreto compartido JWT_SECRET). Hay dos cadenas:
  * {@code /api/v1/interno/**} solo acepta tokens {@code SERVICIO} y el resto solo tokens {@code ACCESS}.
  * El claim {@code rol} se convierte en la autoridad {@code ROLE_<rol>} para usar {@code hasRole(...)}.
+ * El catalogo (buscar y detalle) es publico para el front sin sesion; crear, modificar y dar de baja
+ * eventos es solo de ORGANIZADOR y ADMINISTRADOR.
  * Ver eventoitch-docs/guias/validacion-jwt.md.
  */
 @Configuration
@@ -32,6 +35,9 @@ import java.nio.charset.StandardCharsets;
 public class SecurityConfig {
 
     private static final String RUTAS_INTERNAS = "/api/v1/interno/**";
+    private static final String[] CATALOGO_PUBLICO = {"/api/evento/buscar", "/api/evento/{idEvento}"};
+    private static final String EVENTOS = "/api/evento/**";
+    private static final String[] GESTORES = {"ORGANIZADOR", "ADMINISTRADOR"};
 
     private final SecretKey clave;
     private final ManejadorErroresSeguridad manejadorErrores;
@@ -58,7 +64,8 @@ public class SecurityConfig {
     }
 
     /**
-     * Endpoints de recursos: solo access tokens de usuario.
+     * Endpoints de recursos: solo access tokens de usuario, salvo el catalogo publico. Los permisos por
+     * rol se revisan aqui, antes de leer el cuerpo, para que un rol sin permiso reciba 403 y no 400.
      */
     @Bean
     @Order(2)
@@ -66,6 +73,10 @@ public class SecurityConfig {
         return base(http, decoder("ACCESS"))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/actuator/health/**", "/actuator/info", "/error").permitAll()
+                        .requestMatchers(HttpMethod.GET, CATALOGO_PUBLICO).permitAll()
+                        .requestMatchers(HttpMethod.POST, EVENTOS).hasAnyRole(GESTORES)
+                        .requestMatchers(HttpMethod.PUT, EVENTOS).hasAnyRole(GESTORES)
+                        .requestMatchers(HttpMethod.DELETE, EVENTOS).hasAnyRole(GESTORES)
                         .anyRequest().authenticated())
                 .build();
     }

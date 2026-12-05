@@ -40,7 +40,10 @@ public class EventoRequestDTO {
     @NotNull(message = "categoriaId es obligatorio")
     private Long categoriaId;
 
-    @NotNull(message = "organizadorId es obligatorio")
+    /**
+     * Solo lo usa un ADMINISTRADOR para crear el evento a nombre de un organizador. Si crea un
+     * ORGANIZADOR, o el administrador no lo manda, se toma el usuarioId del token (EventoController).
+     */
     private Long organizadorId;
 
     @NotNull(message = "cupoMaximo es obligatorio")
