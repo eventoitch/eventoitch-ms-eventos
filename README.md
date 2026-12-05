@@ -83,7 +83,8 @@ Las llamadas a otros servicios reenvían el header `Authorization` del usuario. 
 
 ## Autenticación
 
-Todos los endpoints de `/api/evento` requieren un **access token** emitido por ms-autenticacion:
+Los endpoints de `/api/evento` requieren un **access token** emitido por ms-autenticacion, salvo el
+catálogo público (`GET /api/evento/buscar` y `GET /api/evento/{idEvento}`), que el front muestra sin sesión:
 
 ```
 Authorization: Bearer <access_token>
@@ -91,7 +92,10 @@ Authorization: Bearer <access_token>
 
 - Firma HS256 con `JWT_SECRET`, que debe ser **igual en todos los servicios** y tener al menos 32 bytes.
 - El claim `tipo` debe ser `ACCESS`. Los tokens `REFRESH` y `SERVICIO` se rechazan.
-- El claim `rol` se carga como `ROLE_<rol>`, pero **hoy ningún endpoint restringe por rol**. Cualquier usuario autenticado puede usar todos.
+- El claim `rol` se carga como `ROLE_<rol>`. Crear, modificar y dar de baja eventos (`POST`, `PUT` y
+  `DELETE` en `/api/evento/**`) es solo de `ORGANIZADOR` y `ADMINISTRADOR`; los demás roles reciben `403`.
+- En `POST /api/evento/save`, un `ORGANIZADOR` siempre crea el evento a su nombre (`usuarioId` del token).
+  Un `ADMINISTRADOR` puede mandar `organizadorId`; si no lo manda, queda a su nombre.
 
 ## Modelo
 
@@ -104,7 +108,7 @@ Authorization: Bearer <access_token>
 | `descripcion` | String | Máximo 1000 |
 | `ciclo` | String | `AAAA-1` o `AAAA-2`. Puede ser `null` en registros antiguos |
 | `categoriaId` | Long | ID del servicio Categorías |
-| `organizadorId` | Long | ID del servicio Usuarios. No se valida aquí |
+| `organizadorId` | Long | ID del servicio Usuarios. Al crear lo toma del token (ver Autenticación) |
 | `cupoMaximo` | Integer | Mayor que 0 y dentro de la capacidad del espacio |
 | `esAlAireLibre` | Boolean | Al crear o agregar una programación, debe coincidir con el espacio |
 | `porcentajeAsistenciaMinimo` | Integer | De 1 a 100. Con `null`, Asistencia lo calcula según los días |
@@ -320,6 +324,7 @@ Solo se permite cuando ya terminaron **todas** las programaciones; si falta algu
 |---|---|
 | `400` | Datos inválidos, fechas mal puestas, cupo excedido o falta `agendaId` |
 | `401` | Falta el token, es inválido, expiró o no es `ACCESS` |
+| `403` | El rol no puede crear, modificar ni dar de baja eventos |
 | `404` | Evento, categoría, espacio o programación inexistente o inactivo |
 | `409` | Evento duplicado, traslape de horario, o evento cancelado o finalizado |
 | `503` | Un servicio necesario no responde |
