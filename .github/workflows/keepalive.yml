@@ -13,6 +13,6 @@ jobs:
     steps:
       - name: Pedir /actuator/health
         run: |
-          code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 120 https://eventoitch-ms-eventos.onrender.com/actuator/health)
+          code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 240 https://eventoitch-ms-eventos.onrender.com/actuator/health)
           echo "HTTP $code"
           test "$code" = "200" || echo "::warning::ms-eventos respondio $code"
