@@ -15,6 +15,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -28,7 +29,11 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -114,6 +119,39 @@ class EventoControllerSeguridadTest {
                 .andExpect(status().isCreated());
 
         assertThat(organizadorEnviado()).isEqualTo(99L);
+    }
+
+    @Test
+    void unOrganizadorNoModificaEventosAjenos() throws Exception {
+        doThrow(new AccessDeniedException("ajeno")).when(eventoService).validarPropietario(5L, USUARIO_DEL_TOKEN);
+
+        for (MockHttpServletRequestBuilder escritura : escriturasDeUnEvento()) {
+            mvc.perform(escritura.header(HttpHeaders.AUTHORIZATION, bearer("ORGANIZADOR")))
+                    .andExpect(status().isForbidden());
+        }
+        verify(eventoService, times(6)).validarPropietario(5L, USUARIO_DEL_TOKEN);
+        verifyNoMoreInteractions(eventoService);
+    }
+
+    @Test
+    void elAdministradorModificaEventosAjenos() throws Exception {
+        for (MockHttpServletRequestBuilder escritura : escriturasDeUnEvento()) {
+            mvc.perform(escritura.header(HttpHeaders.AUTHORIZATION, bearer("ADMINISTRADOR")))
+                    .andExpect(status().is2xxSuccessful());
+        }
+        verify(eventoService, never()).validarPropietario(any(), any());
+    }
+
+    private static List<MockHttpServletRequestBuilder> escriturasDeUnEvento() {
+        return List.of(
+                post("/api/evento/5/programacion").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"espacioId":2,"fechaInicio":"2027-02-10","horaInicio":"09:00","horaFin":"12:00"}"""),
+                put("/api/evento/5").contentType(MediaType.APPLICATION_JSON).content("{}"),
+                delete("/api/evento/5"),
+                put("/api/evento/5/en-riesgo"),
+                put("/api/evento/5/decision").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"accion\":\"MANTENER\"}"),
+                put("/api/evento/5/finalizar"));
     }
 
     private Long organizadorEnviado() {

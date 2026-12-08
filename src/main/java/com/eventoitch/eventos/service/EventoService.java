@@ -32,4 +32,7 @@ public interface EventoService {
     EventoResponseDTO decidir(Long idEvento, DecisionRequestDTO decision);
 
     EventoResponseDTO finalizar(Long idEvento);
+
+    /** 403 si el evento no es del usuario indicado. */
+    void validarPropietario(Long idEvento, Long usuarioId);
 }
