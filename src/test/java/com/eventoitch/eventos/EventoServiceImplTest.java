@@ -416,4 +416,15 @@ class EventoServiceImplTest {
 
         assertEquals(EstadoEvento.FINALIZADO, service.finalizar(1L).getEstado());
     }
+
+    @Test
+    void soloElOrganizadorDelEventoPasaLaValidacionDePropietario() {
+        Evento evento = eventoGuardado(EstadoEvento.PROGRAMADO);
+        evento.setOrganizadorId(7L);
+        when(repository.findById(1L)).thenReturn(Optional.of(evento));
+
+        assertDoesNotThrow(() -> service.validarPropietario(1L, 7L));
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> service.validarPropietario(1L, 8L));
+    }
 }

@@ -19,6 +19,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -143,6 +144,13 @@ public class EventoServiceImpl implements EventoService {
     }
 
     // ---------------------------------------------------------------- actualizacion y baja
+
+    @Override
+    public void validarPropietario(Long idEvento, Long usuarioId) {
+        if (!usuarioId.equals(getEventoOrThrow(idEvento).getOrganizadorId())) {
+            throw new AccessDeniedException("El evento " + idEvento + " es de otro organizador");
+        }
+    }
 
     @Override
     public EventoResponseDTO update(Long idEvento, EventoUpdateDTO request) {

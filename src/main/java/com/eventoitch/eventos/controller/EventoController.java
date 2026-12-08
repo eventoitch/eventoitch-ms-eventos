@@ -58,7 +58,9 @@ public class EventoController {
 
     @PostMapping("{idEvento}/programacion")
     public ResponseEntity<EventoResponseDTO> agregarProgramacion(@PathVariable Long idEvento,
-                                                                 @Valid @RequestBody ProgramacionDTO programacion) {
+                                                                 @Valid @RequestBody ProgramacionDTO programacion,
+                                                                 @AuthenticationPrincipal Jwt jwt) {
+        exigirPropietario(idEvento, jwt);
         return ResponseEntity.created(URI.create("/api/evento/" + idEvento))
                 .body(eventoService.agregarProgramacion(idEvento, programacion));
     }
@@ -70,30 +72,44 @@ public class EventoController {
 
     @PutMapping("{idEvento}")
     public ResponseEntity<EventoResponseDTO> update(@PathVariable Long idEvento,
-                                                    @Valid @RequestBody EventoUpdateDTO request) {
+                                                    @Valid @RequestBody EventoUpdateDTO request,
+                                                    @AuthenticationPrincipal Jwt jwt) {
+        exigirPropietario(idEvento, jwt);
         return ResponseEntity.ok(eventoService.update(idEvento, request));
     }
 
     @DeleteMapping("{idEvento}")
-    public ResponseEntity<Void> delete(@PathVariable Long idEvento) {
+    public ResponseEntity<Void> delete(@PathVariable Long idEvento, @AuthenticationPrincipal Jwt jwt) {
+        exigirPropietario(idEvento, jwt);
         eventoService.delete(idEvento);
         return ResponseEntity.noContent().build();
     }
 
     @PutMapping("{idEvento}/en-riesgo")
-    public ResponseEntity<EventoResponseDTO> marcarEnRiesgo(@PathVariable Long idEvento) {
+    public ResponseEntity<EventoResponseDTO> marcarEnRiesgo(@PathVariable Long idEvento, @AuthenticationPrincipal Jwt jwt) {
+        exigirPropietario(idEvento, jwt);
         return ResponseEntity.ok(eventoService.marcarEnRiesgo(idEvento));
     }
 
     @PutMapping("{idEvento}/decision")
     public ResponseEntity<EventoResponseDTO> decidir(@PathVariable Long idEvento,
-                                                     @Valid @RequestBody DecisionRequestDTO decision) {
+                                                     @Valid @RequestBody DecisionRequestDTO decision,
+                                                     @AuthenticationPrincipal Jwt jwt) {
+        exigirPropietario(idEvento, jwt);
         return ResponseEntity.ok(eventoService.decidir(idEvento, decision));
     }
 
     @PutMapping("{idEvento}/finalizar")
-    public ResponseEntity<EventoResponseDTO> finalizar(@PathVariable Long idEvento) {
+    public ResponseEntity<EventoResponseDTO> finalizar(@PathVariable Long idEvento, @AuthenticationPrincipal Jwt jwt) {
+        exigirPropietario(idEvento, jwt);
         return ResponseEntity.ok(eventoService.finalizar(idEvento));
+    }
+
+    /** Salvo el ADMINISTRADOR, solo el organizador del evento puede modificarlo (403). */
+    private void exigirPropietario(Long idEvento, Jwt jwt) {
+        if (!"ADMINISTRADOR".equals(jwt.getClaimAsString("rol"))) {
+            eventoService.validarPropietario(idEvento, jwt.<Number>getClaim("usuarioId").longValue());
+        }
     }
 
     private static Long organizadorDe(EventoRequestDTO request, Jwt jwt) {
